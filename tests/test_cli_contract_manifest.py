@@ -8,6 +8,7 @@ ROOT = Path(__file__).resolve().parents[1]
 CONTRACTS = ROOT / "references" / "tool-cli-contracts.json"
 RUNTIME_TOOLS = {
     "pi_preflight",
+    "directory_inventory",
     "package_materializer",
     "normalize_shards",
     "validate_shards",

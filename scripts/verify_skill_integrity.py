@@ -9,7 +9,10 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from cli_contract import CompactArgumentParser
+if __package__:
+    from .cli_contract import CompactArgumentParser
+else:
+    from cli_contract import CompactArgumentParser
 
 
 def _atomic_write(path: Path, payload: dict[str, Any]) -> None:

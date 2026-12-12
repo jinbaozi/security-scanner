@@ -2,324 +2,103 @@
 required:
   - COMPONENT_NAME
   - SCAN_DATE
-  - TARGET_PATH
-  - TOTAL_FILES
-  - SCAN_FILES
-  - ELF_COUNT
-  - SOURCE_COUNT
+  - SCAN_PROFILE
+  - CONCLUSION
+  - REPORT_STATUS
+  - COVERAGE_TEXT
   - TOTAL_FINDINGS
+  - CONFIRMED_FINDINGS
+  - SUSPECTED_FINDINGS
+  - NEEDS_HUMAN_FINDINGS
+  - UNVERIFIED_FINDINGS
+  - JSON_LINK
+  - SECTION_PRIORITY
   - CRITICAL_COUNT
   - HIGH_COUNT
   - MEDIUM_COUNT
   - LOW_COUNT
   - INFO_COUNT
-  - ELF_TOTAL
-  - ELF_CONFIRMED
-  - ELF_SUSPECTED
-  - ELF_NEEDS_HUMAN
-  - ELF_UNVERIFIED
-  - ELF_REJECTED
-  - URL_TOTAL
-  - URL_CONFIRMED
-  - URL_SUSPECTED
-  - URL_NEEDS_HUMAN
-  - URL_UNVERIFIED
-  - URL_REJECTED
-  - SECRET_TOTAL
-  - SECRET_CONFIRMED
-  - SECRET_SUSPECTED
-  - SECRET_NEEDS_HUMAN
-  - SECRET_UNVERIFIED
-  - SECRET_REJECTED
-  - COMMENT_TOTAL
-  - COMMENT_CONFIRMED
-  - COMMENT_SUSPECTED
-  - COMMENT_NEEDS_HUMAN
-  - COMMENT_UNVERIFIED
-  - COMMENT_REJECTED
-  - FILELEAK_TOTAL
-  - FILELEAK_CONFIRMED
-  - FILELEAK_SUSPECTED
-  - FILELEAK_NEEDS_HUMAN
-  - FILELEAK_UNVERIFIED
-  - FILELEAK_REJECTED
-  - PERMISSION_TOTAL
-  - PERMISSION_CONFIRMED
-  - PERMISSION_SUSPECTED
-  - PERMISSION_NEEDS_HUMAN
-  - PERMISSION_UNVERIFIED
-  - PERMISSION_REJECTED
-  - CRYPTO_TOTAL
-  - CRYPTO_CONFIRMED
-  - CRYPTO_SUSPECTED
-  - CRYPTO_NEEDS_HUMAN
-  - CRYPTO_UNVERIFIED
-  - CRYPTO_REJECTED
-  - NETWORK_TOTAL
-  - NETWORK_CONFIRMED
-  - NETWORK_SUSPECTED
-  - NETWORK_NEEDS_HUMAN
-  - NETWORK_UNVERIFIED
-  - NETWORK_REJECTED
-  - COMPONENT_INFO_TOTAL
-  - COMPONENT_INFO_CONFIRMED
-  - COMPONENT_INFO_SUSPECTED
-  - COMPONENT_INFO_NEEDS_HUMAN
-  - COMPONENT_INFO_UNVERIFIED
-  - COMPONENT_INFO_REJECTED
-  - DEPENDENCY_TOTAL
-  - DEPENDENCY_CONFIRMED
-  - DEPENDENCY_SUSPECTED
-  - DEPENDENCY_NEEDS_HUMAN
-  - DEPENDENCY_UNVERIFIED
-  - DEPENDENCY_REJECTED
-  - SECURE_CODING_TOTAL
-  - SECURE_CODING_CONFIRMED
-  - SECURE_CODING_SUSPECTED
-  - SECURE_CODING_NEEDS_HUMAN
-  - SECURE_CODING_UNVERIFIED
-  - SECURE_CODING_REJECTED
-  - INTEGRITY_TOTAL
-  - INTEGRITY_CONFIRMED
-  - INTEGRITY_SUSPECTED
-  - INTEGRITY_NEEDS_HUMAN
-  - INTEGRITY_UNVERIFIED
-  - INTEGRITY_REJECTED
-  - CONTENT_COMPLIANCE_TOTAL
-  - CONTENT_COMPLIANCE_CONFIRMED
-  - CONTENT_COMPLIANCE_SUSPECTED
-  - CONTENT_COMPLIANCE_NEEDS_HUMAN
-  - CONTENT_COMPLIANCE_UNVERIFIED
-  - CONTENT_COMPLIANCE_REJECTED
-  - SECTION_ELF_FINDINGS
-  - SECTION_URL_FINDINGS
-  - SECTION_SECRET_FINDINGS
-  - SECTION_COMMENT_FINDINGS
-  - SECTION_FILELEAK_FINDINGS
-  - SECTION_PERMISSION_FINDINGS
-  - SECTION_CRYPTO_FINDINGS
-  - SECTION_NETWORK_FINDINGS
-  - SECTION_COMPONENT_INFO_FINDINGS
-  - SECTION_DEPENDENCY_FINDINGS
-  - SECTION_SECURE_CODING_FINDINGS
-  - SECTION_INTEGRITY_FINDINGS
-  - SECTION_CONTENT_COMPLIANCE_FINDINGS
-  - SECTION_MATERIALIZATION
-  - SECTION_DIMENSION_INDEX
-  - SECTION_DIMENSION_STATUS
-  - TABLE_REDLINE_COVERAGE
-  - TABLE_REDLINE_MANUAL
-optional:
+  - REJECTED_FINDINGS
+  - TARGET_PATH
   - COMPONENT_VERSION
   - DURATION_SECONDS
-  - REPORT_STATUS
-  - SCAN_PROFILE
+  - TOTAL_FILES
+  - SCAN_FILES
   - EXCLUDED_FILES
+  - SOURCE_COUNT
   - CONFIG_COUNT
-  - RECON_COVERAGE
-  - FAILED_AGENTS
-  - RETRIED_AGENTS
-  - DEGRADED_DIMENSIONS
-  - REJECTED_FINDINGS
-  - NEEDS_HUMAN_FINDINGS
-  - UNVERIFIED_FINDINGS
-  - FIELD_INTEGRITY_AUDIT
-  - DATA_CONSISTENCY_AUDIT
-  - CONTENT_QUALITY_AUDIT
-  - COVERAGE_AUDIT
+  - ELF_COUNT
+  - PROFILE_LINK
+  - COMPONENT_NOTE
+  - SECTION_DIMENSION_STATUS
+  - SECTION_DIMENSION_INDEX
+  - SECTION_PREVIEW
+  - TABLE_REDLINE_COVERAGE
+  - TABLE_REDLINE_MANUAL
+  - SECTION_MATERIALIZATION
   - AUDIT_NOTES
-  - DEGRADATION_STATUS
-  - DEGRADATION_REASON
-  - MISSING_OR_FAILED_ITEMS
-  - DEGRADATION_SUGGESTION
-  - AUX_COMPONENT_PROFILE
+optional:
 ---
 
 # 安全合规扫描汇总报告
 
-## 基本信息
+[[COMPONENT_NAME]]　·　[[SCAN_DATE]]　·　`[[SCAN_PROFILE]]`
 
-- **扫描目标**: [[TARGET_PATH]]
-- **组件名称**: [[COMPONENT_NAME]]
-- **组件版本**: [[COMPONENT_VERSION]]
-- **扫描时间**: [[SCAN_DATE]]
-- **扫描工具版本**: Security Compliance Scanner v1.0
-- **扫描耗时**: [[DURATION_SECONDS]] 秒
-- **报告状态**: [[REPORT_STATUS]]
-- **扫描 Profile**: [[SCAN_PROFILE]]
+> **[[CONCLUSION]]**　`[[REPORT_STATUS]]`
+>
+> [[COVERAGE_TEXT]]。共 [[TOTAL_FINDINGS]] 条记录，其中已确认 [[CONFIRMED_FINDINGS]] 条、疑似 [[SUSPECTED_FINDINGS]] 条、待人工确认 [[NEEDS_HUMAN_FINDINGS]] 条、未验证 [[UNVERIFIED_FINDINGS]] 条。
 
-## 扫描统计
+[检查范围](#检查范围)　·　[专项报告](#专项报告)　·　[条款覆盖](#条款覆盖)　·　[人工事项](#人工事项)　·　[综合 JSON]([[JSON_LINK]])
 
-- **总文件数**: [[TOTAL_FILES]]
-- **扫描文件数**: [[SCAN_FILES]]
-- **排除文件数**: [[EXCLUDED_FILES]]（第三方、生成代码或扫描策略排除）
-- **ELF 文件数**: [[ELF_COUNT]]
-- **源码文件数**: [[SOURCE_COUNT]]
-- **配置文件数**: [[CONFIG_COUNT]]
+## 优先处理
 
-## 输入物化摘要
+[[SECTION_PRIORITY]]
 
-[[SECTION_MATERIALIZATION]]
+| 严重 | 高 | 中 | 低 | 提示 |
+|---:|---:|---:|---:|---:|
+| [[CRITICAL_COUNT]] | [[HIGH_COUNT]] | [[MEDIUM_COUNT]] | [[LOW_COUNT]] | [[INFO_COUNT]] |
 
-## 发现汇总
+以上数字含待复核记录。已排除的 [[REJECTED_FINDINGS]] 条和通过证据不计入总数。严重和高风险项建议人工复核。待人工确认或未验证的记录须核实后才能作为整改依据。
 
-| 严重度 | 数量 |
-|--------|------|
-| 严重（Critical） | [[CRITICAL_COUNT]] |
-| 高（High） | [[HIGH_COUNT]] |
-| 中（Medium） | [[MEDIUM_COUNT]] |
-| 低（Low） | [[LOW_COUNT]] |
-| 信息（Info） | [[INFO_COUNT]] |
-| **总计** | **[[TOTAL_FINDINGS]]** |
+## 检查范围
 
-## 各维度发现统计
-
-| 维度 | 发现数 | 确认 | 疑似 | 需人工 | 未验证 | 排除 |
-|------|--------|------|------|--------|--------|------|
-| ELF 安全编译 | [[ELF_TOTAL]] | [[ELF_CONFIRMED]] | [[ELF_SUSPECTED]] | [[ELF_NEEDS_HUMAN]] | [[ELF_UNVERIFIED]] | [[ELF_REJECTED]] |
-| 公网地址 | [[URL_TOTAL]] | [[URL_CONFIRMED]] | [[URL_SUSPECTED]] | [[URL_NEEDS_HUMAN]] | [[URL_UNVERIFIED]] | [[URL_REJECTED]] |
-| 口令和硬编码 | [[SECRET_TOTAL]] | [[SECRET_CONFIRMED]] | [[SECRET_SUSPECTED]] | [[SECRET_NEEDS_HUMAN]] | [[SECRET_UNVERIFIED]] | [[SECRET_REJECTED]] |
-| 未公开接口 | [[COMMENT_TOTAL]] | [[COMMENT_CONFIRMED]] | [[COMMENT_SUSPECTED]] | [[COMMENT_NEEDS_HUMAN]] | [[COMMENT_UNVERIFIED]] | [[COMMENT_REJECTED]] |
-| 敏感文件泄露 | [[FILELEAK_TOTAL]] | [[FILELEAK_CONFIRMED]] | [[FILELEAK_SUSPECTED]] | [[FILELEAK_NEEDS_HUMAN]] | [[FILELEAK_UNVERIFIED]] | [[FILELEAK_REJECTED]] |
-| 文件权限 | [[PERMISSION_TOTAL]] | [[PERMISSION_CONFIRMED]] | [[PERMISSION_SUSPECTED]] | [[PERMISSION_NEEDS_HUMAN]] | [[PERMISSION_UNVERIFIED]] | [[PERMISSION_REJECTED]] |
-| 密码学 | [[CRYPTO_TOTAL]] | [[CRYPTO_CONFIRMED]] | [[CRYPTO_SUSPECTED]] | [[CRYPTO_NEEDS_HUMAN]] | [[CRYPTO_UNVERIFIED]] | [[CRYPTO_REJECTED]] |
-| 网络 | [[NETWORK_TOTAL]] | [[NETWORK_CONFIRMED]] | [[NETWORK_SUSPECTED]] | [[NETWORK_NEEDS_HUMAN]] | [[NETWORK_UNVERIFIED]] | [[NETWORK_REJECTED]] |
-| 组件档案 | [[COMPONENT_INFO_TOTAL]] | [[COMPONENT_INFO_CONFIRMED]] | [[COMPONENT_INFO_SUSPECTED]] | [[COMPONENT_INFO_NEEDS_HUMAN]] | [[COMPONENT_INFO_UNVERIFIED]] | [[COMPONENT_INFO_REJECTED]] |
-| 依赖与漏洞 | [[DEPENDENCY_TOTAL]] | [[DEPENDENCY_CONFIRMED]] | [[DEPENDENCY_SUSPECTED]] | [[DEPENDENCY_NEEDS_HUMAN]] | [[DEPENDENCY_UNVERIFIED]] | [[DEPENDENCY_REJECTED]] |
-| 安全编码 | [[SECURE_CODING_TOTAL]] | [[SECURE_CODING_CONFIRMED]] | [[SECURE_CODING_SUSPECTED]] | [[SECURE_CODING_NEEDS_HUMAN]] | [[SECURE_CODING_UNVERIFIED]] | [[SECURE_CODING_REJECTED]] |
-| 完整性 | [[INTEGRITY_TOTAL]] | [[INTEGRITY_CONFIRMED]] | [[INTEGRITY_SUSPECTED]] | [[INTEGRITY_NEEDS_HUMAN]] | [[INTEGRITY_UNVERIFIED]] | [[INTEGRITY_REJECTED]] |
-| 内容合规 | [[CONTENT_COMPLIANCE_TOTAL]] | [[CONTENT_COMPLIANCE_CONFIRMED]] | [[CONTENT_COMPLIANCE_SUSPECTED]] | [[CONTENT_COMPLIANCE_NEEDS_HUMAN]] | [[CONTENT_COMPLIANCE_UNVERIFIED]] | [[CONTENT_COMPLIANCE_REJECTED]] |
-
-## 专项报告索引
-
-本节必须列出 13 个维度独立详细报告路径；即使维度被跳过、降级或失败，也必须列出对应占位报告路径。
-
-[[SECTION_DIMENSION_INDEX]]
-
-## 维度执行状态
-
-本节必须列出 13 个维度状态，并写明“未发现问题”或具体“不适用/降级原因”。
+- 目标　[[TARGET_PATH]]
+- 组件版本　[[COMPONENT_VERSION]]　·　耗时（秒）　[[DURATION_SECONDS]]
+- 文件共 [[TOTAL_FILES]] 个，检查 [[SCAN_FILES]] 个，排除 [[EXCLUDED_FILES]] 个。源码 [[SOURCE_COUNT]] 个，配置 [[CONFIG_COUNT]] 个，ELF [[ELF_COUNT]] 个。
+- [组件档案]([[PROFILE_LINK]])　[[COMPONENT_NOTE]]
 
 [[SECTION_DIMENSION_STATUS]]
 
-## 详细发现
+## 专项报告
 
-### ELF 安全编译
+| 检查项 | 总数 | 确认 | 疑似 | 待人工 | 未验证 |
+|---|---:|---:|---:|---:|---:|
+[[SECTION_DIMENSION_INDEX]]
 
-[[SECTION_ELF_FINDINGS]]
+## 问题摘录
 
-### 公网地址
+[[SECTION_PREVIEW]]
 
-[[SECTION_URL_FINDINGS]]
+## 条款覆盖
 
-### 口令和硬编码
+40 条红线中，1 条由程序检查，25 条还需人工判断，14 条依靠人工核实。表中列出复核要点，原始规则说明见综合 JSON。
 
-[[SECTION_SECRET_FINDINGS]]
+表中 `covered` 表示有问题记录，`no finding` 表示已查部分未发现问题。标为 `degraded` 的条款还缺检查依据，`manual` 需人工核实。其余标记说明该项在范围外或不适用。
 
-### 未公开接口
-
-[[SECTION_COMMENT_FINDINGS]]
-
-### 敏感文件泄露
-
-[[SECTION_FILELEAK_FINDINGS]]
-
-### 文件权限
-
-[[SECTION_PERMISSION_FINDINGS]]
-
-### 密码学
-
-[[SECTION_CRYPTO_FINDINGS]]
-
-### 网络
-
-[[SECTION_NETWORK_FINDINGS]]
-
-### 组件档案
-
-[[SECTION_COMPONENT_INFO_FINDINGS]]
-
-### 依赖与漏洞
-
-[[SECTION_DEPENDENCY_FINDINGS]]
-
-### 安全编码
-
-[[SECTION_SECURE_CODING_FINDINGS]]
-
-### 完整性
-
-[[SECTION_INTEGRITY_FINDINGS]]
-
-### 内容合规
-
-[[SECTION_CONTENT_COMPLIANCE_FINDINGS]]
-
-## 字段完整性说明
-
-- 所有 finding 记录必须包含 `id`、`dimension`、`file`、`line`、`check_item`、`status`、`severity`、`confidence`、`verdict`、`verdict_reasoning`、`detail`、`suggestion`、`evidence`。
-- 无行号或不适用字段必须填写"不适用：（原因说明）"，不得使用空值、`-`、`N/A` 或单独的"无"作为占位符。
-- 所有 `confirmed`、`suspected`、`needs_human`、`unverified` 记录必须在本报告或审计日志中可追溯到原始 evidence。
-
-## 数据一致性说明
-
-- 严重度汇总数量必须等于 JSON `summary.by_severity`。
-- 各维度发现统计必须等于 JSON `summary.by_dimension` 与 `summary.by_verdict` 的组合结果。
-- 专项报告中的问题数量必须与本综合报告的对应维度数量一致。
-- `rejected` finding 只进入审计日志，不计入正式问题总数。
-- redline manual 项只进入人工合规项清单，不计入 automated FAIL 总数。
-
-## Redline 40 条覆盖矩阵
-
-| 条款 | 自动化 | 最低 Profile | 主责维度 | 覆盖状态 | Finding / 说明 |
-|------|--------|--------------|----------|----------|----------------|
+| 条款 | 检查方式 | 最低范围 | 涉及维度 | 覆盖状态 | 依据和待办 |
+|---|---|---|---|---|---|
 [[TABLE_REDLINE_COVERAGE]]
 
-覆盖状态说明：
+## 人工事项
 
-- `covered`：已有 confirmed/suspected finding 或 PASS 证据覆盖。
-- `no finding`：自动/半自动检查已执行，未发现问题。
-- `manual`：仅进入人工合规项，不计入 automated FAIL。
-- `degraded`：输入或工具不足，需结合审计日志复核。
-- `not applicable`：当前 profile 或目标输入不适用。
-
-## Redline 人工合规项
-
-| 条款 | 人工检查说明 | 建议责任方 | 状态 |
-|------|--------------|------------|------|
+| 条款 | 核查内容 | 建议责任方 | 状态 |
+|---|---|---|---|
 [[TABLE_REDLINE_MANUAL]]
 
-## 审计日志
+## 输入与审计
 
-- Recon 覆盖率: [[RECON_COVERAGE]]
-- 失败的 Agent: [[FAILED_AGENTS]]
-- 重试的 Agent: [[RETRIED_AGENTS]]
-- 降级的维度: [[DEGRADED_DIMENSIONS]]
-- 被排除的 findings: [[REJECTED_FINDINGS]]
-- 需人工确认的 findings: [[NEEDS_HUMAN_FINDINGS]]
-- 未验证的 findings: [[UNVERIFIED_FINDINGS]]
+[[SECTION_MATERIALIZATION]]
 
-## 质量审计结果
+[[AUDIT_NOTES]]
 
-- 字段完整性审计: [[FIELD_INTEGRITY_AUDIT]]
-- 数据一致性审计: [[DATA_CONSISTENCY_AUDIT]]
-- 内容质量审计: [[CONTENT_QUALITY_AUDIT]]
-- 覆盖完整性审计: [[COVERAGE_AUDIT]]
-- 审计备注: [[AUDIT_NOTES]]
-
-## 组件档案概览
-
-[[AUX_COMPONENT_PROFILE]]
-
-## 降级输出说明
-
-- **降级状态**: [[DEGRADATION_STATUS]]
-- **降级原因**: [[DEGRADATION_REASON]]
-- **受影响维度**: [[DEGRADED_DIMENSIONS]]
-- **缺失字段或未通过审计项**: [[MISSING_OR_FAILED_ITEMS]]
-- **后续处理建议**: [[DEGRADATION_SUGGESTION]]
-
-## 免责声明
-
-本报告由 AI 辅助生成，可能存在误报或遗漏。建议对 critical 和 high severity 的发现进行人工复核；对 `needs_human` 和 `unverified` 项必须由人工确认后再作为最终整改依据。
+本报告由 AI 辅助生成，可能存在误报或遗漏。复核时请对照对应编号的证据和执行范围。

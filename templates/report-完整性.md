@@ -1,52 +1,47 @@
 ---
 required:
+  - DISPLAY_NAME
+  - SUMMARY_LINK
+  - JSON_LINK
+  - DIM_KEY
   - COMPONENT_NAME
   - SCAN_DATE
-  - DIM_KEY
-  - DISPLAY_NAME
+  - SCAN_PROFILE
+  - DEGRADATION_NOTE
+  - TOTAL_COUNT
   - FAIL_COUNT
   - WARN_COUNT
   - PASS_COUNT
-  - TOTAL_COUNT
-  - SECTION_DETAIL
   - SECTION_AUDIT
-optional:
-  - DEGRADATION_NOTE
+  - SECTION_DETAIL
   - TIMESTAMP
+optional:
 ---
 
 # [[DISPLAY_NAME]] 详细报告
 
-> 组件：[[COMPONENT_NAME]] | 扫描日期：[[SCAN_DATE]] | 维度：`[[DIM_KEY]]`
->
-> 焦点：RPM 签名/SHA256 校验/构建可重现性
+[返回汇总]([[SUMMARY_LINK]])　·　[综合 JSON]([[JSON_LINK]])　·　`[[DIM_KEY]]`
+
+[[COMPONENT_NAME]]　·　[[SCAN_DATE]]　·　[[SCAN_PROFILE]]
+
+> 检查内容　RPM 签名/SHA256 校验/构建可重现性
 
 ## 问题汇总
 
-| 项目 | 数量 |
-|------|------|
-| 失败 (FAIL) | [[FAIL_COUNT]] |
-| 警告 (WARN) | [[WARN_COUNT]] |
-| 通过 (PASS) | [[PASS_COUNT]] |
-| **合计** | **[[TOTAL_COUNT]]** |
+[[DEGRADATION_NOTE]]
 
-## 详细发现
-
-[[SECTION_DETAIL]]
+| 待处理或复核 | 原始 FAIL | 原始 WARN | 通过证据 |
+|---:|---:|---:|---:|
+| [[TOTAL_COUNT]] | [[FAIL_COUNT]] | [[WARN_COUNT]] | [[PASS_COUNT]] |
 
 ## 质量审计结果
 
 [[SECTION_AUDIT]]
 
-## 降级输出说明
+## 详细发现
 
-[[DEGRADATION_NOTE]]
-
-## 数据来源
-
-- JSON 报告：`security-reports/security-scan-report-[[COMPONENT_NAME]]-[[SCAN_DATE]].json`
-- 物化根：`security-reports/materialized/`
-- 维度原始 finding：`security-reports/findings/findings-[[DIM_KEY]].json`
+[[SECTION_DETAIL]]
 
 ---
-*本报告由 Security Compliance Scanner 自动生成于 [[TIMESTAMP]]*
+
+记录时间　[[TIMESTAMP]]　·　按编号可在综合 JSON 中查阅完整脱敏记录。

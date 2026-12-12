@@ -21,9 +21,12 @@ def test_report_status_is_pass_when_coverage_is_complete_and_findings_are_pass_o
         "/tmp/fixture",
         "2026-07-13",
         {},
-        [{"status": "PASS", "severity": "info", "dimension": "elf", "verdict": "confirmed"}],
+        [{"status": "PASS", "severity": "info", "dimension": "elf", "verdict": "confirmed",
+          "id": "ELF-1", "file": "app", "line": None, "check_item": "fixture", "confidence": "high",
+          "verdict_reasoning": "符合要求", "detail": "符合要求", "suggestion": "保留现有配置",
+          "evidence": "fixture", "redline_clause": None, "rl_ids": []}],
         {},
-        {dimension: "ready" for dimension in DIMENSION_PREFIX},
+        {dimension: {"status": "ready", "checked_count": 1} for dimension in DIMENSION_PREFIX},
     )
 
     assert values["REPORT_STATUS"] == "PASS"
@@ -137,7 +140,8 @@ def test_builder_uses_dimension_coverage_and_never_turns_blocked_scan_into_pass(
     payload = json.loads(values.read_text(encoding="utf-8"))
     assert payload["REPORT_STATUS"] == "BLOCKED"
     assert "安全编译：已阻断" in payload["SECTION_DIMENSION_STATUS"]
-    assert "公网地址：已执行" in payload["SECTION_DIMENSION_STATUS"]
+    assert "公网地址：未验证" in payload["SECTION_DIMENSION_STATUS"]
+    assert "缺少检查证据" in payload["SECTION_DIMENSION_STATUS"]
 
 
 def _run_builder(tmp_path, template, *, scan_plan, findings, statuses, materialization=None):
@@ -272,3 +276,47 @@ def test_builder_is_byte_deterministic_for_identical_inputs(tmp_path):
     )
     assert first["TIMESTAMP"] == "2026-07-13T08:00:00Z"
     assert first_bytes == second_bytes
+
+
+def test_batch_rejects_invalid_component_and_mixed_sources():
+    import pytest
+    from scripts.build_report_values import ReportBatch
+
+    for component, reason in [
+        ({"run_id": "previous"}, "mixed_run_ids"),
+        ({"ports": "missing"}, "invalid_component_field"),
+        ({"needs_human": ["stale"]}, "invalid_component_reference"),
+        ({"red_line_violations": [{"findings": ["stale"]}]}, "invalid_component_reference"),
+        ({"architecture": {"label": "unknown"}}, "invalid_component_label"),
+    ]:
+        with pytest.raises(ValueError, match=reason):
+            ReportBatch("demo", "src", "2026-12-12", {}, {"findings": [], "run_id": "current"},
+                        {}, {}, {}, component_data=component)
+
+
+def test_shared_files_read_once_across_all_templates(tmp_path):
+    from collections import Counter
+    from types import SimpleNamespace
+    from unittest.mock import patch
+    from scripts.build_report_values import ReportBatch
+
+    paths = {}
+    for name, payload in (("scan_plan", {}), ("findings", []), ("dimension_statuses", {}),
+                          ("base_values", {}), ("component_summary", {}), ("materialization", {})):
+        paths[name] = tmp_path / (name + ".json")
+        paths[name].write_text(json.dumps(payload), encoding="utf-8")
+    args = SimpleNamespace(component_name="demo", target_path="src", scan_date="2026-12-12", **paths)
+    counts = Counter()
+    original = Path.read_bytes
+
+    def counted(path):
+        counts[path] += 1
+        return original(path)
+
+    with patch.object(Path, "read_bytes", counted):
+        batch = ReportBatch.from_args(args)
+        for key in batch.entries:
+            batch.values(key)
+        batch.values("summary", short=True)
+    assert len(batch.entries) == 14
+    assert all(counts[p] == 1 for p in paths.values())

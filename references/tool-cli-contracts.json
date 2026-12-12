@@ -13,15 +13,23 @@
       "script": "scripts/pi_preflight.py",
       "status_name": "preflight",
       "required_options": ["--target"],
-      "optional_options": ["--output-json"],
+      "optional_options": ["--output-json", "--agent", "--capabilities"],
       "output_artifact_type": "preflight_report"
     },
     "package_materializer": {
       "script": "scripts/package_materializer.py",
       "status_name": "materialize",
       "required_option_groups": [["--target", "target_path"], ["--report-dir", "--output-dir", "output_dir"]],
-      "optional_options": ["--output-json", "--allow-builddep"],
+      "optional_options": ["--output-json", "--allow-builddep", "--allow-prep", "--isolated-prep"],
       "output_artifact_type": "materialization_report"
+    },
+    "directory_inventory": {
+      "script": "scripts/directory_inventory.py",
+      "status_name": "inventory",
+      "required_options": ["--target", "--report-root", "--materialization"],
+      "optional_options": ["--profile"],
+      "input_artifact_type": "materialization_report",
+      "output_artifact_type": "scan_plan"
     },
     "normalize_shards": {
       "script": "scripts/normalize_shards.py",
@@ -92,7 +100,7 @@
       "status_name": "elf_probe",
       "required_option_groups": [["--file", "--list-file"]],
       "required_options": ["--output-json"],
-      "optional_options": ["--batch-size", "--checkpoint", "--resume"],
+      "optional_options": ["--batch-size", "--checkpoint", "--resume", "--profile", "--config"],
       "input_artifact_type": "elf_file_list",
       "output_artifact_type": "elf_probe_result"
     },
@@ -131,7 +139,7 @@
       "script": "scripts/report_pipeline.py",
       "status_name": "report-pipeline",
       "required_options": ["--skill-root", "--report-root", "--component-name", "--target-path", "--scan-date", "--scan-plan", "--findings", "--dimension-statuses", "--output"],
-      "optional_options": ["--base-values", "--materialization"],
+      "optional_options": ["--base-values", "--materialization", "--component-summary"],
       "input_artifact_type": "report_inputs",
       "output_artifact_type": "report_pipeline_result"
     },

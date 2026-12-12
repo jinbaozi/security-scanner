@@ -72,33 +72,22 @@ def test_comprehensive_template_requires_13_dimension_index_and_status_summary()
 
     assert "[[SECTION_DIMENSION_INDEX]]" in content
     assert "[[SECTION_DIMENSION_STATUS]]" in content
-    assert "必须列出 13 个维度独立详细报告路径" in content
-    assert "必须列出 13 个维度状态" in content
-    assert "未发现问题" in content
-    assert "不适用/降级原因" in content
+    assert "必须列出" not in content
+    assert "[[COVERAGE_TEXT]]" in content
+    assert "[[CONCLUSION]]" in content
 
 
-def test_comprehensive_template_covers_all_13_dimensions():
-    content = (TEMPLATES_DIR / "report-comprehensive.md").read_text(encoding="utf-8")
-
-    expected_total_placeholders = (
-        "ELF_TOTAL",
-        "URL_TOTAL",
-        "SECRET_TOTAL",
-        "COMMENT_TOTAL",
-        "FILELEAK_TOTAL",
-        "PERMISSION_TOTAL",
-        "CRYPTO_TOTAL",
-        "NETWORK_TOTAL",
-        "COMPONENT_INFO_TOTAL",
-        "DEPENDENCY_TOTAL",
-        "SECURE_CODING_TOTAL",
-        "INTEGRITY_TOTAL",
-        "CONTENT_COMPLIANCE_TOTAL",
-    )
-
-    for name in expected_total_placeholders:
-        assert f"[[{name}]]" in content, f"missing stats placeholder {name}"
+def test_rendered_index_covers_all_dimensions_without_duplicate_template_counts():
+    from scripts.build_report_values import ReportBatch
+    from scripts.render_template import render_template
+    batch = ReportBatch("fixture", ".", "2026-12-12", {}, [], {}, {}, {})
+    values, pages = batch.values("summary")
+    body, missing, _ = render_template((TEMPLATES_DIR / "report-comprehensive.md").read_text(), values, strict=True)
+    assert not missing and not pages
+    for dim, entry in batch.manifest["dimensions"].items():
+        assert body.count("| [" + entry["display_name"] + "](") == 1
+        assert entry["display_name"] + "：未验证" in body
+        assert batch.model.summary["by_dimension"][dim] == 0
 
 
 def test_reporter_documents_a3c_and_mandatory_dimension_reports():
@@ -150,7 +139,9 @@ def test_reporter_removes_old_profile_scoped_report_rules():
 def test_skill_phase3_documents_fixed_13_dimension_reports():
     skill = (ROOT / "SKILL.md").read_text(encoding="utf-8")
 
-    assert "支持 Claude Code / Codex / OpenCode / Pi Agent 时遵循同一共享报告契约" in skill
+    for client in ("Claude Code", "Codex", "OpenCode", "Pi Agent", "DeepSeek Harness"):
+        assert client in skill
+    assert "2 份业务 JSON" in skill and "run_id" in skill
     assert "最终汇总报告 + 13 个维度独立详细报告" in skill
     assert "scan_profile 只影响 Phase 1 扫描调度，不影响 Phase 3 报告产物数量" in skill
     assert "任务完成条件（硬门禁）" in skill
@@ -187,7 +178,8 @@ def test_readme_documents_fixed_13_dimension_reports_and_paths():
     readme = (ROOT / "README.md").read_text(encoding="utf-8")
     manifest = _load_manifest()
 
-    assert "Claude Code、Codex、OpenCode、Pi Agent 使用同一共享报告契约" in readme
+    for path in manifest["artifacts"].values():
+        assert path in readme
     assert "最终汇总报告 + 13 个维度独立详细报告" in readme
     assert "报告固定 13 份维度独立详细报告" in readme
     assert "profile 跳过的维度也会生成占位报告" in readme
@@ -215,7 +207,7 @@ def _readme_section(readme: str, heading: str) -> str:
 def test_readme_documents_tool_specific_usage_examples():
     readme = (ROOT / "README.md").read_text(encoding="utf-8")
 
-    for heading in ("Claude Code", "Codex", "OpenCode", "Pi Agent"):
+    for heading in ("Claude Code", "Codex", "OpenCode", "Pi Agent", "DeepSeek Harness"):
         assert f"### {heading}" in readme
 
     claude = _readme_section(readme, "Claude Code")
@@ -238,6 +230,10 @@ def test_readme_documents_tool_specific_usage_examples():
     assert "~/.pi/agent/skills/security-scanner" in pi
     assert ".pi/skills/security-scanner" in pi
     assert "pi --skill" in pi
+    dsh = _readme_section(readme, "DeepSeek Harness")
+    assert ".dsh/skills/security-scanner/SKILL.md" in dsh
+    assert ".agents/skills/security-scanner/SKILL.md" in dsh
+    assert "dsh-skill-filesystem" in dsh and "dsh-tool-skill" in dsh
 
 
 def test_readme_tool_prompts_include_phase0_and_fixed_report_contract():
@@ -249,10 +245,15 @@ def test_readme_tool_prompts_include_phase0_and_fixed_report_contract():
         "13 份维度独立详细 Markdown 报告",
     )
 
-    for heading in ("Claude Code", "Codex", "OpenCode", "Pi Agent"):
-        section = _readme_section(readme, heading)
-        for phrase in required_phrases:
-            assert phrase in section, f"{heading}: missing {phrase}"
+    prompt = _readme_section(readme, "通用提示词模板")
+    for phrase in required_phrases:
+        assert phrase in prompt
+    from scripts.pi_preflight import AGENTS, CAPABILITIES
+    router = (ROOT / "orchestration/router.md").read_text(encoding="utf-8")
+    for name in AGENTS:
+        assert f"`{name}`" in readme and f"`{name}`" in router
+    for key in CAPABILITIES:
+        assert key in router
 
 
 def test_readme_removes_old_profile_scoped_report_language():
@@ -287,4 +288,4 @@ def test_new_dimension_report_templates_exist():
         assert path.is_file()
         assert "## 问题汇总" in content
         assert "## 质量审计结果" in content
-        assert "## 降级输出说明" in content
+        assert "[[DEGRADATION_NOTE]]" in content

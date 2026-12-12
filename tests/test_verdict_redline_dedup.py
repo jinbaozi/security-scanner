@@ -44,4 +44,4 @@ def test_report_template_contains_a3b_coverage_placeholders():
 
     assert "[[TABLE_REDLINE_COVERAGE]]" in template
     assert "[[TABLE_REDLINE_MANUAL]]" in template
-    assert "Redline 40 条覆盖矩阵" in template
+    assert "## 条款覆盖" in template and "40 条红线" in template
