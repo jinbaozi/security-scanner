@@ -1,22 +1,29 @@
-id: url
-name: 公网地址扫描
-version: 1.0.0
-description: 硬编码公网 URL、IP、域名、邮箱；HTTP 明文外部地址
-
-consumes: []
-references:
-  - path: references/public-addresses.regex
-    scope: tool
-  - path: ../../references/allowlists.md
-    scope: shared
-  - path: references/redline-clauses.md
-    scope: local
-
-session:
-  model: sonnet
-  max_tokens: 10000
-  references_token_budget: 6000
-
-failure:
-  max_retries: 2
-  on_failure: skip
+{
+  "id": "url",
+  "name": "公网地址扫描",
+  "version": "1.0.0",
+  "description": "硬编码公网 URL、IP、域名、邮箱；HTTP 明文外部地址",
+  "consumes": [],
+  "references": [
+    {
+      "path": "references/public-addresses.regex",
+      "scope": "tool"
+    },
+    {
+      "path": "../../references/allowlists.md",
+      "scope": "shared"
+    },
+    {
+      "path": "references/redline-clauses.md",
+      "scope": "local"
+    }
+  ],
+  "session": {
+    "max_tokens": 10000,
+    "references_token_budget": 6000
+  },
+  "failure": {
+    "max_retries": 2,
+    "on_failure": "skip"
+  }
+}

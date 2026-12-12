@@ -10,26 +10,15 @@ from collections import defaultdict
 from pathlib import Path
 from typing import Any
 
-import yaml
+if __package__:
+    from .config_io import DIMENSIONS, MissingYAML, load_redlines
+else:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from config_io import DIMENSIONS, MissingYAML, load_redlines
 
 
 AUTOMATED_MODES = {"full", "partial"}
-DEFAULT_DIM_ORDER = (
-    "elf",
-    "url",
-    "secret",
-    "comment",
-    "fileleak",
-    "permission",
-    "network",
-    "crypto",
-    "component-info",
-    "dependency",
-    "secure-coding",
-    "integrity",
-    "content-compliance",
-)
-FENCED_YAML_RE = re.compile(r"```ya?ml\s*\n(?P<body>.*?)\n```", re.DOTALL | re.IGNORECASE)
+DEFAULT_DIM_ORDER = DIMENSIONS
 SPEC_SECTION_RE = re.compile(
     r"^###\s+(?P<clause_id>\d+(?:\.\d+)+)\s*$"
     r"(?P<body>.*?)(?=^###\s+\d+(?:\.\d+)+\s*$|\Z)",
@@ -38,24 +27,7 @@ SPEC_SECTION_RE = re.compile(
 
 
 def load_mapping(mapping_path: Path) -> list[dict[str, Any]]:
-    """Load the self-contained YAML mapping embedded in redline-mapping.md."""
-    text = mapping_path.read_text(encoding="utf-8")
-    match = FENCED_YAML_RE.search(text)
-    if not match:
-        raise ValueError(f"未在 {mapping_path} 中找到 fenced YAML mapping")
-
-    data = yaml.safe_load(match.group("body"))
-    if not isinstance(data, dict):
-        raise ValueError(f"{mapping_path} 的 YAML 顶层必须是 mapping")
-
-    mapping = data.get("redline_mapping")
-    if not isinstance(mapping, list):
-        raise ValueError(f"{mapping_path} 缺少 redline_mapping 列表")
-
-    for index, item in enumerate(mapping, start=1):
-        if not isinstance(item, dict):
-            raise ValueError(f"redline_mapping 第 {index} 项必须是 mapping")
-    return mapping
+    return load_redlines(mapping_path)
 
 
 def load_spec_summaries(spec_path: Path) -> dict[str, str]:
@@ -209,6 +181,9 @@ def main() -> int:
 if __name__ == "__main__":
     try:
         raise SystemExit(main())
-    except (OSError, ValueError, yaml.YAMLError) as exc:
+    except MissingYAML as exc:
         print(f"错误：{exc}", file=sys.stderr)
-        raise SystemExit(1)
+        raise SystemExit(5)
+    except (OSError, ValueError) as exc:
+        print(f"错误：{exc}", file=sys.stderr)
+        raise SystemExit(4)

@@ -1,5 +1,6 @@
-"""Scanner registry: discovery + validation. See plan Task 1."""
+"""Discover metadata without loading every scanner prompt."""
 from dataclasses import dataclass
+from functools import cached_property
 from pathlib import Path
 
 from scanners.registry.schema import MetaSchema, validate_meta
@@ -8,8 +9,11 @@ from scanners.registry.schema import MetaSchema, validate_meta
 @dataclass
 class Scanner:
     meta: MetaSchema
-    prompt: str
     scanner_md_path: Path
+
+    @cached_property
+    def prompt(self) -> str:
+        return self.scanner_md_path.read_text(encoding="utf-8")
 
 
 def discover_scanners(root: Path = Path("scanners")) -> dict[str, Scanner]:
@@ -17,6 +21,7 @@ def discover_scanners(root: Path = Path("scanners")) -> dict[str, Scanner]:
     if not root.exists():
         return {}
 
+    skill_root = root.resolve().parent
     scanners: dict[str, Scanner] = {}
     for dim_dir in sorted(root.iterdir()):
         if not dim_dir.is_dir():
@@ -40,13 +45,15 @@ def discover_scanners(root: Path = Path("scanners")) -> dict[str, Scanner]:
             )
 
         meta = validate_meta(meta_yaml)
-        skill_root = root.resolve().parent
         for reference in meta.references:
             reference_path = (dim_dir / reference.path).resolve()
             if not reference_path.is_relative_to(skill_root):
                 raise ValueError(
                     f"declared reference escapes skill root: {reference.path} in {meta_yaml}"
                 )
+            scope_root = skill_root / "references" if reference.scope == "shared" else dim_dir.resolve()
+            if not reference_path.is_relative_to(scope_root):
+                raise ValueError(f"declared reference outside {reference.scope} scope in {meta_yaml}")
             if not reference_path.is_file():
                 raise ValueError(
                     f"declared reference not found: {reference.path} in {meta_yaml}"
@@ -56,7 +63,6 @@ def discover_scanners(root: Path = Path("scanners")) -> dict[str, Scanner]:
 
         scanners[meta.id] = Scanner(
             meta=meta,
-            prompt=scanner_md.read_text(),
             scanner_md_path=scanner_md,
         )
 

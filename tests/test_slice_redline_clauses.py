@@ -26,7 +26,7 @@ def test_slice_redline_clauses_generates_dim_references(tmp_path: Path):
 
     result = subprocess.run(
         [
-            sys.executable,
+            sys.executable, '-I', '-B', '-S',
             str(ROOT / "scripts" / "slice_redline_clauses.py"),
             "--mapping",
             str(ROOT / "references" / "redline-mapping.md"),
@@ -44,6 +44,9 @@ def test_slice_redline_clauses_generates_dim_references(tmp_path: Path):
         for path in scanners_dir.glob("*/references/redline-clauses.md")
     }
     assert generated == EXPECTED_DIMS
+    for dim in generated:
+        reference = Path(dim) / "references" / "redline-clauses.md"
+        assert (scanners_dir / reference).read_bytes() == (ROOT / "scanners" / reference).read_bytes()
 
     crypto_slice = scanners_dir / "crypto" / "references" / "redline-clauses.md"
     crypto_text = crypto_slice.read_text()

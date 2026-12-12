@@ -8,22 +8,10 @@ from pathlib import Path
 
 if __package__:
     from .cli_contract import CompactArgumentParser
+    from .config_io import PROFILES
 else:
     from cli_contract import CompactArgumentParser
-
-
-PROFILES = {
-    "redline-p0": {
-        "elf", "url", "secret", "comment", "fileleak", "permission",
-        "crypto", "network", "component-info", "dependency",
-    },
-    "redline-full": {
-        "elf", "url", "secret", "comment", "fileleak", "permission",
-        "crypto", "network", "component-info", "dependency", "secure-coding",
-        "integrity", "content-compliance",
-    },
-    "redline-binary": {"elf", "fileleak", "permission", "dependency"},
-}
+    from config_io import PROFILES
 
 
 def main(argv: list[str] | None = None) -> int:

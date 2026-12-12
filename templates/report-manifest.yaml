@@ -1,65 +1,119 @@
-# Scanner dimension -> report template mapping (single source of truth for Phase 3)
-# Reporter Agent must load this file before rendering reports.
-
-dimensions:
-  elf:
-    display_name: 安全编译
-    template: report-安全编译.md
-    output: security-reports/report-安全编译-{component_name}-{date}.md
-  url:
-    display_name: 公网地址
-    template: report-公网地址.md
-    output: security-reports/report-公网地址-{component_name}-{date}.md
-  secret:
-    display_name: 口令硬编码
-    template: report-口令硬编码.md
-    output: security-reports/report-口令硬编码-{component_name}-{date}.md
-  comment:
-    display_name: 未公开接口
-    template: report-未公开接口.md
-    output: security-reports/report-未公开接口-{component_name}-{date}.md
-  fileleak:
-    display_name: 敏感文件泄露
-    template: report-敏感文件泄露.md
-    output: security-reports/report-敏感文件泄露-{component_name}-{date}.md
-  permission:
-    display_name: 文件权限
-    template: report-文件权限.md
-    output: security-reports/report-文件权限-{component_name}-{date}.md
-  crypto:
-    display_name: 密码学
-    template: report-密码学.md
-    output: security-reports/report-密码学-{component_name}-{date}.md
-  network:
-    display_name: 网络
-    template: report-网络.md
-    output: security-reports/report-网络-{component_name}-{date}.md
-  component-info:
-    display_name: 组件档案
-    template: report-组件档案.md
-    output: security-reports/report-组件档案-{component_name}-{date}.md
-  dependency:
-    display_name: 依赖与漏洞
-    template: report-依赖与漏洞.md
-    output: security-reports/report-依赖与漏洞-{component_name}-{date}.md
-  secure-coding:
-    display_name: 安全编码
-    template: report-安全编码.md
-    output: security-reports/report-安全编码-{component_name}-{date}.md
-  integrity:
-    display_name: 完整性
-    template: report-完整性.md
-    output: security-reports/report-完整性-{component_name}-{date}.md
-  content-compliance:
-    display_name: 内容合规
-    template: report-内容合规.md
-    output: security-reports/report-内容合规-{component_name}-{date}.md
-
-summary:
-  template: report-comprehensive.md
-  output: security-reports/security-scan-report-{component_name}-{date}.md
-  title: 安全合规扫描汇总报告
-
-# Renderer contract: all templates use [[UPPER_SNAKE_CASE]] placeholders.
-# Use scripts/render_template.py and scripts/audit_render.py for Phase 3.
-# See references/render-audit.md for the A4 audit checkpoint.
+{
+  "dimensions": {
+    "elf": {
+      "display_name": "安全编译",
+      "template": "report-安全编译.md",
+      "output": "security-reports/report-安全编译-{component_name}-{date}.md"
+    },
+    "url": {
+      "display_name": "公网地址",
+      "template": "report-公网地址.md",
+      "output": "security-reports/report-公网地址-{component_name}-{date}.md"
+    },
+    "secret": {
+      "display_name": "口令硬编码",
+      "template": "report-口令硬编码.md",
+      "output": "security-reports/report-口令硬编码-{component_name}-{date}.md"
+    },
+    "comment": {
+      "display_name": "未公开接口",
+      "template": "report-未公开接口.md",
+      "output": "security-reports/report-未公开接口-{component_name}-{date}.md"
+    },
+    "fileleak": {
+      "display_name": "敏感文件泄露",
+      "template": "report-敏感文件泄露.md",
+      "output": "security-reports/report-敏感文件泄露-{component_name}-{date}.md"
+    },
+    "permission": {
+      "display_name": "文件权限",
+      "template": "report-文件权限.md",
+      "output": "security-reports/report-文件权限-{component_name}-{date}.md"
+    },
+    "crypto": {
+      "display_name": "密码学",
+      "template": "report-密码学.md",
+      "output": "security-reports/report-密码学-{component_name}-{date}.md"
+    },
+    "network": {
+      "display_name": "网络",
+      "template": "report-网络.md",
+      "output": "security-reports/report-网络-{component_name}-{date}.md"
+    },
+    "component-info": {
+      "display_name": "组件档案",
+      "template": "report-组件档案.md",
+      "output": "security-reports/report-组件档案-{component_name}-{date}.md"
+    },
+    "dependency": {
+      "display_name": "依赖与漏洞",
+      "template": "report-依赖与漏洞.md",
+      "output": "security-reports/report-依赖与漏洞-{component_name}-{date}.md"
+    },
+    "secure-coding": {
+      "display_name": "安全编码",
+      "template": "report-安全编码.md",
+      "output": "security-reports/report-安全编码-{component_name}-{date}.md"
+    },
+    "integrity": {
+      "display_name": "完整性",
+      "template": "report-完整性.md",
+      "output": "security-reports/report-完整性-{component_name}-{date}.md"
+    },
+    "content-compliance": {
+      "display_name": "内容合规",
+      "template": "report-内容合规.md",
+      "output": "security-reports/report-内容合规-{component_name}-{date}.md"
+    }
+  },
+  "summary": {
+    "template": "report-comprehensive.md",
+    "output": "security-reports/security-scan-report-{component_name}-{date}.md",
+    "title": "安全合规扫描汇总报告"
+  },
+  "artifacts": {
+    "summary_json": "security-reports/security-scan-report-{component_name}-{date}.json",
+    "component_json": "security-reports/component-info-summary-{component_name}-{date}.json"
+  },
+  "review_actions": {
+    "1.1.1": "请对照通信矩阵，确认各端口的用途、必要性和动态端口范围。",
+    "1.1.2": "核实管理接口采用的认证机制，确认产品在默认配置下已启用认证。",
+    "2.1.1": "核对工具版本和插件配置，复核高风险项的处置记录与规避效果。",
+    "2.1.2": "对照软件物料清单和官方修复说明，确认修复范围是否包括未调用的组件。",
+    "3.1.1": "按业务流程核实每次授权请求是否都校验了用户权限。",
+    "3.1.2": "对照系统架构和运行记录，确认服务端负责最终认证。",
+    "3.1.3": "核实认证成功后是否每次都换发会话标识。",
+    "4.1.1": "请结合账号用途和授权设计，判断相关入口是否绕过了安全控制。",
+    "4.1.2": "查阅产品说明，核实相关命令和调试入口的公开范围。",
+    "4.2.1": "查阅本次交付包的防病毒检查记录，确认结果已存档。",
+    "4.3.1": "核对交付包中调试工具和脚本的用途，检查保留依据和例外审批。",
+    "4.3.2": "逐一核对公网地址用途，确认界面或产品资料是否披露了这些地址。",
+    "4.4.1": "确认以 root 身份运行的进程是否对外提供服务或允许远程访问。",
+    "5.1.1": "查清编码、移位或替换操作的用途，确认产品是否把它们当作加密手段。",
+    "5.1.2": "按算法库名称和版本查阅认证材料、行业认可依据或公司评估记录。",
+    "5.1.4": "核对默认禁用设置和升级提示，查阅兼容性或行业标准例外的依据。",
+    "5.2.1": "核对密钥访问权限，并确认根密钥组件是否符合例外条件。",
+    "6.1.1": "确认相关数据是否用于身份认证，核对性能例外的适用条件。",
+    "6.1.2": "确认敏感数据范围及网络信任边界，核对标准协议例外的适用条件。",
+    "6.1.3": "沿业务流程核对谁能读取敏感数据，查验认证、授权或加密措施。",
+    "6.1.4": "核对运行日志、调试输出和错误提示中的脱敏效果。",
+    "7.1.1": "核对口令复杂度提示、登录失败限制和改密流程，确认界面禁止明文展示和复制口令。",
+    "7.1.2": "核实管理操作是否留痕、审计字段是否齐全，确认日志访问受限且不能手工删改。",
+    "7.1.3": "核对首次安装的默认配置、升级告警和产品指南。",
+    "7.1.4": "确认首次登录时系统是否强制要求修改缺省口令。",
+    "7.1.5": "核对新账号的默认角色，确认授予的权限仅限工作所需。",
+    "8.1.1": "对照产品实际通信情况，逐项核实发布资料中的通信矩阵。",
+    "8.1.2": "查看随产品交付的安全配置和加固指南，确认内容适用于当前版本。",
+    "8.1.3": "对照产品内置账号，核对随版本发布的缺省账号清单。",
+    "9.1.1": "查阅公开声明，核实个人数据在存储、传输和日志中的保护措施。",
+    "9.1.2": "对照隐私声明，核实个人数据的实际收集范围和使用目的。",
+    "9.1.3": "查看移动端升级界面和操作流程，确认用户知情并能控制升级。",
+    "10.1.1": "查看安装和升级记录，确认两个流程都执行了完整性校验。",
+    "11.1.1": "核对静态检查使用的工具和规则集，确认遗留问题的处理结果。",
+    "11.1.2": "结合编译配置和宏展开结果，复核有歧义的函数调用与封装。",
+    "11.2.1": "核对目标系统的内核运行配置，确认 ASLR 是否设为 2。",
+    "12.1.1": "查看平台组件的维护截止日期和版本支持政策，核实当前版本能否继续使用。",
+    "12.1.2": "查阅漏洞处理标准和修复记录，核对实际完成日期是否符合约定时限。",
+    "13.1.1": "结合上下文审阅称谓、地图和图表。疑问项按 WARN 记录，交由人工确认。"
+  }
+}
