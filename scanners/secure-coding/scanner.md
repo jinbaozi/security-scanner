@@ -4,7 +4,7 @@
 
 ## 有界工具输出（强制）
 
-模式搜索必须调用 `$SKILL_ROOT/scripts/safe_grep.py` 并读取其 JSON；下文裸 `grep` 仅表示检测规则，禁止直接执行。默认最多保留 200 条样本、32 KiB JSON，完整计数保留在文件中且终端只输出一行。单维 finding 上限 200；超限按严重度和 file/check_item 聚合，audit_log 必须记录 `truncated_count`，原始命中写 evidence 文件且不得回显。
+模式搜索必须调用 `$SKILL_ROOT/scripts/safe_grep.py` 并读取其 JSON；下文裸 `grep` 仅表示检测规则，禁止直接执行。默认最多保留 200 条样本、32 KiB JSON，完整计数保留在文件中且终端只输出一行。单次传给模型的单维 finding 上限 200。超限按严重度和 file/check_item 聚合，audit_log 必须记录 `truncated_count`。原始命中写 evidence 文件且不得回显。对外资料须脱敏，聚合不删已保存的正式记录。
 
 ## 角色
 

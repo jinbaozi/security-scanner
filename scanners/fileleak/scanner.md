@@ -4,7 +4,7 @@
 
 ## 有界工具输出（强制）
 
-模式搜索必须调用 `$SKILL_ROOT/scripts/safe_grep.py` 并读取其 JSON；下文裸 `grep` 仅表示检测规则，禁止直接执行。默认最多保留 200 条样本、32 KiB JSON，完整计数保留在文件中且终端只输出一行。单维 finding 上限 200；超限按严重度和 file/check_item 聚合，audit_log 必须记录 `truncated_count`，原始命中写 evidence 文件且不得回显。
+模式搜索必须调用 `$SKILL_ROOT/scripts/safe_grep.py` 并读取其 JSON；下文裸 `grep` 仅表示检测规则，禁止直接执行。默认最多保留 200 条样本、32 KiB JSON，完整计数保留在文件中且终端只输出一行。单次传给模型的单维 finding 上限 200。超限按严重度和 file/check_item 聚合，audit_log 必须记录 `truncated_count`。原始命中写 evidence 文件且不得回显。对外资料须脱敏，聚合不删已保存的正式记录。
 
 ## 角色
 
@@ -48,7 +48,7 @@ FileLeak Scanner Agent 仅负责按文件路径、文件名和必要的轻量内
 | `dimension` | 固定为 `fileleak` |
 | `line` | 文件名匹配时为 `null`；内容匹配时填写行号 |
 | `check_item` | `env_file`、`private_key_file`、`ssh_private_key_file`、`temp_or_log_file`、`core_dump`、`build_file`、`os_generated_file`、`certificate_file`、`dev_tool_binary`、`password_crack_tool`、`authorized_keys`、`malware_scan` |
-| `status` | 最终输出仅使用 `PASS`、`WARN`、`FAIL`；跳过或未知情况统一输出为 `WARN` 并在 detail 中说明 |
+| `status` | 检查记录使用 `PASS`、`WARN`、`FAIL`。维度跳过或状态未知时单独说明覆盖范围和原因，不能据此创建问题 |
 | `severity` | `critical`、`high`、`medium`、`low`、`info` |
 | `confidence` | `high`、`medium`、`low` |
 | `verdict` | `confirmed`、`suspected`、`rejected`、`needs_human`、`unverified` |
@@ -77,6 +77,8 @@ Redline 追溯约束：WARN/FAIL finding 必须优先从本维度 `references/re
 ## 执行步骤
 
 ### Step 1: 文件名模式匹配
+
+普通目录优先复用 Scan Plan 的 `file_lists.all`，以清单标注的目标根解析相对路径。下列命令只说明匹配范围，不要反复遍历目标。若清单未覆盖某类输入，记录缺口，不能据此认定该类输入不存在。
 
 ```bash
 # HIGH 风险
@@ -149,19 +151,19 @@ clamscan -r --infected {target}
 
 ## 降级策略
 
-当扫描规模过大或工具不可用时，按以下路径降级：
+扫描规模过大或工具不可用，按以下路径降级：
 
-1. 文件列表过大导致超时：仅按文件名模式匹配，不做内容确认分析。
-2. 超大目录超过 5000 文件：跳过 MEDIUM/LOW/INFO 风险模式，仅检查 HIGH 风险模式。
-3. `find` 命令不可用：使用 `ls -R` 加 shell glob 匹配文件名。
-4. `find` 和 `ls` 均不可用：FileLeak 扫描维度跳过，在报告中标记为 `unverified`。
+1. 文件列表过大导致超时：先按子目录分批。仍超时才仅按文件名匹配，未确认的内容写入覆盖缺口。
+2. 超过 5000 个文件时先分批。若仍需降级，只检查 HIGH 风险文件名，明确列出未核对的 MEDIUM/LOW/INFO 范围与原因。
+3. 仅在无共享清单且已有获准的替代路径时，按原范围用 `find` 或 `ls -R` 配合 shell glob 匹配文件名，避免扩大目录范围。
+4. 无可用清单且 `find`、`ls` 均不可用：报告标记 `unverified`，说明缺少的输入。
 
 ## 异常处理
 
 | 异常 | 处理 |
 |------|------|
 | 文件列表过大导致超时 | 按子目录分批执行 |
-| 超大目录超过 5000 文件 | 仅按文件名模式匹配，不分析内容 |
+| 超大目录超过 5000 文件 | 按上节分批。若降级为文件名检查，明确说明未分析内容 |
 | 符号链接死循环 | `readlink` 失败则跳过并记录 |
 | 无读取权限的目录 | 跳过并在结果元数据中记录 |
 | ClamAV 不可用 | 降级为人工检查项，不硬判 FAIL |

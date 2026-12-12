@@ -1,35 +1,34 @@
 # Security Scanner 紧凑运行路由
 
-> Pi 激活时只加载本文件。完整 `orchestration/orchestrator.md` 是详细规范源，不得在激活时整文件读取；仅在对应 Phase 出现歧义时，先用 `rg -n '^###? '` 定位标题，再通过 `read(offset, limit)` 读取所需小节。
+> 激活时只读 `SKILL.md` 和本文件。需要细则时按标题定位 `orchestration/orchestrator.md` 对应小节，分段读取。
 
 ## 初始化
 
-1. `SKILL_ROOT`：已加载 `SKILL.md` 的父目录绝对路径。
-2. `TARGET_ROOT`：用户目标绝对路径。
-3. `REPORT_ROOT`：目录目标使用 `$TARGET_ROOT/security-reports`；包文件使用其父目录下的 `security-reports`。
-4. 执行 `$SKILL_ROOT/scripts/pi_preflight.py`，详细结果写 `$REPORT_ROOT/pi-preflight.json`。
-5. 默认 `scan_profile=redline-full`；非法 profile 立即停止。
+1. `SKILL_ROOT` 是入口文件的真实父目录。以调用目录解析目标 `TARGET_ROOT`。目录目标的默认 `REPORT_ROOT` 是其下的 `security-reports`，包文件则用其父目录下的同名目录。
+2. `AGENT` 取 `pi`、`opencode`、`dsh`、`codex` 或 `claude-code`。按实际授权填写 `CAPABILITIES`，逗号分隔。必需项为 `command,read_target,read_skill,write_report`。支持子会话才加 `subagent`。缺少任一必需能力时，客户端标明 `BLOCKED`。有写入权限时保存诊断，否则终端仅显示一行原因。
+3. 执行 `SKILL.md` 的 `pi_preflight.py` 命令，结果写 `$REPORT_ROOT/pi-preflight.json`。使用 `python3 -B` 或设置 `PYTHONDONTWRITEBYTECODE=1`，避免规则目录出现缓存文件。
+4. 默认 `scan_profile=redline-full`。非法 profile 立即停止。
 
 终端每个 Phase 最多一行，最终最多八行。完整 JSON、文件清单、findings、报告正文及工具 stdout/stderr 只写入 `REPORT_ROOT`，不得回显或整文件读取。
 
 ## SKILL 只读执行边界
 
-扫描期间，`SKILL_ROOT 及其所有子路径均为只读输入`。任何 LLM、subagent 或运行期工具都不得修改、创建、删除、重命名其中的文件，不得修改权限或运行 Git/补丁/格式化/代码生成命令。所有输出必须写入外部 `REPORT_ROOT`；`REPORT_ROOT` 的真实路径等于或位于 `SKILL_ROOT` 内时必须立即 `BLOCKED`，不得以临时文件、软链接或 `../` 绕过。发现 skill 缺陷只记录外部审计产物，不得修改本 SKILL。生产环境必须同时使用只读挂载或 harness 写入拒绝策略。
+扫描期间，`SKILL_ROOT 及其所有子路径均为只读输入`。客户端和脚本不得修改、创建、删除或重命名其中的文件，也不得改权限或运行 Git、补丁、格式化或代码生成命令。输出和缺陷诊断只写入外部 `REPORT_ROOT`。其真实路径若等于 `SKILL_ROOT` 或位于其中，立即 `BLOCKED`。禁止用临时文件、软链接或 `../` 绕过。生产环境须强制只读。
 
-Phase -1 使用 `verify_skill_integrity.py snapshot --skill-root "$SKILL_ROOT" --output "$REPORT_ROOT/skill-integrity-baseline.json"` 建立外部基线；每个 Phase 边界使用 `verify_skill_integrity.py verify --skill-root "$SKILL_ROOT" --baseline "$REPORT_ROOT/skill-integrity-baseline.json" --output "$REPORT_ROOT/skill-integrity-<phase>.json"` 校验。返回 6 时立即停止，且不得自动恢复或覆盖变化文件。完整性快照是检测门禁，不能替代文件系统只读保护。
+Phase -1 使用 `verify_skill_integrity.py snapshot --skill-root "$SKILL_ROOT" --output "$REPORT_ROOT/skill-integrity-baseline.json"` 建立外部基线；每个 Phase 边界使用 `verify_skill_integrity.py verify --skill-root "$SKILL_ROOT" --baseline "$REPORT_ROOT/skill-integrity-baseline.json" --output "$REPORT_ROOT/skill-integrity-<phase>.json"` 校验。返回 6 时立即停止，且不得自动恢复或覆盖变化文件。快照只用于检测变化。
 
 ## 按 Phase 加载
 
-| Phase | 仅按需加载 | 主要 checkpoint |
+| Phase | 按需加载 | 主要结果与断点 |
 |------|------------|-----------------|
 | -1 依赖预检 | `references/dependency-check.md` | `pi-preflight.json`、依赖状态 |
-| -0 输入物化 | 标准调用：`package_materializer.py --target "$TARGET_ROOT" --report-dir "$REPORT_ROOT" --output-json "$REPORT_ROOT/materialization.json"`；异常时读 orchestrator 的“Phase -0”小节 | `materialization.json` |
-| 0 Recon | `orchestration/reconnaissance.md`；`normalize_shards.py`、`validate_shards.py`、`summarize_scan_plan.py` | `scan-plan.summary.json`、shard validation、路径 list 文件 |
-| 1/1.5 扫描 | 调用 `resolve_scanners.py`；仅加载当前维 `meta.yaml`、`scanner.md` 和 scope 非 `tool` 的声明 references | `scanner-registry-plan.json`、`findings/findings-<dim>.json` |
+| -0 输入物化 | SRPM 只在用户授权且宿主隔离后加 `--allow-prep --isolated-prep`。基础命令 `package_materializer.py --target "$TARGET_ROOT" --report-dir "$REPORT_ROOT" --output-json "$REPORT_ROOT/materialization.json"`；异常时读 orchestrator 的“Phase -0”小节 | `materialization.json` |
+| 0 文件分类 | `orchestration/reconnaissance.md`、`directory_inventory.py`（普通目录，传入 `--profile "$SCAN_PROFILE"`）、`normalize_shards.py`、`validate_shards.py`、`summarize_scan_plan.py` | `scan-plan.summary.json`、分片校验结果、路径清单 |
+| 1/1.5 扫描 | 调用 `resolve_scanners.py`。只读取当前维度的 `meta.yaml`、`scanner.md`、声明的非 `tool` 资料和 `references/finding-schema.md` | `scanner-registry-plan.json`、`findings/findings-<dim>.json` |
 | 2 裁决 | `references/verdict-rules.md`、`references/finding-schema.md` | `findings-combined.json` |
-| 3 报告 | `orchestration/reporter.md`、manifest、当前模板；A3b 才读 redline spec/mapping | 综合 JSON/Markdown、13 维报告 |
+| 3 报告 | `orchestration/reporter.md`、报告清单和当前模板。A3b 才读取条款与映射 | 汇总及专项报告、两份业务 JSON、审计文件、`report-pipeline.json` |
 
-每个 Phase 只加载表中内容。禁止预读全部 scanner、template、findings、`redline-spec.md` 或完整 orchestrator。
+每个 Phase 只读取表中所列资料。禁止预读全部维度、模板、检查记录、`redline-spec.md` 或完整编排说明。
 
 ## Phase 状态机
 
@@ -37,15 +36,15 @@ Phase -1 使用 `verify_skill_integrity.py snapshot --skill-root "$SKILL_ROOT" -
 -1 preflight -> -0 materialize -> 0 recon -> 1 scan -> 2 verdict -> 3 report
 ```
 
-每个 Phase 执行 `PASS/WARN/FAIL` 审计：PASS 继续；WARN 写审计后继续；FAIL 最多修复两次，仍失败则保存已有 checkpoint 并按详细规范降级。需要具体门禁时只读取 `orchestration/orchestrator.md` 中对应 `A-0`、`A0`、`A1`、`A2`、`A3/A4` 小节。
+每个 Phase 核对状态。PASS 继续，WARN 记录原因后继续，FAIL 保存断点并报告缺口。仅对临时 I/O 错误或超时的幂等操作重试，最多两次，间隔 5 秒、15 秒。按需读取 `orchestration/orchestrator.md` 内的 `A-0`、`A0`、`A1`、`A2`、`A3/A4` 小节。
 
 ## Scanner 执行模式
 
-- harness 有 subagent/session 工具：按 registry 拓扑使用独立 session。
-- Pi 无该工具：当前 session 串行形成逻辑 session，一次只加载一个维度；结果落盘后再处理下一维。
-- 禁止递归启动 `pi`，禁止把其他维 scanner prompt 注入当前维。
-- 上游 finding 只通过 `ScanContext.consume(..., compact=True)` 注入；原始 finding 保留在磁盘和 ScanContext。
-- 单维 finding 上限 200；超限规则按需读取 `references/scanner-output-limits.md`，聚合审计必须记录 `truncated_count` 和 evidence 引用。
+- 支持子会话时，按注册表给出的依赖顺序分派独立会话。
+- 无子会话时在当前会话逐维处理，一次只加载一维，保存结果后再处理下一维。
+- 禁止递归启动 `pi` 或其他客户端，禁止向当前会话传入其他维度的提示词。
+- 仅通过 `ScanContext.consume(..., compact=True)` 传递上游结果。原始记录保存在磁盘和 `ScanContext`。
+- 每个维度单次传给模型的记录上限为 200 条。超限时读取 `references/scanner-output-limits.md`，记录 `truncated_count` 和证据引用，保留完整记录。
 - 禁止对 `$SKILL_ROOT/scanners/registry` 目录调用 `read` 或 `cat *`；必须调用 `resolve_scanners.py --skill-root "$SKILL_ROOT" --profile "$SCAN_PROFILE" --output "$REPORT_ROOT/scanner-registry-plan.json"`。
 - 模式搜索必须使用 `$SKILL_ROOT/scripts/safe_grep.py`；`--files-file` 必须取自 Scan Plan `file_lists.<class>.path` 或 `source_shards[*].file_list`，并相对 `$REPORT_ROOT` 解析，`--base-root` 必须取自 materialization 的对应 source/binary root。禁止猜测 `manifest-files.txt` 等文件名，禁止把 `--base-root` 当成清单生成器，禁止在清单缺失时静默改为递归扫描。
 - 内容合规维度只能调用 `content_compliance_probe.py` 加载本地规则；禁止在 prompt、shell 参数或模型输出中拼接规则原文，禁止读取 raw evidence 正文。
@@ -54,12 +53,12 @@ Phase -1 使用 `verify_skill_integrity.py snapshot --skill-root "$SKILL_ROOT" -
 
 详细阈值与恢复流程按需读取 `references/agent-runtime-limits.md` 和 `references/abort-recovery.md`，不得在正常激活时预读。
 
-- 每个 Phase 边界调用 `$SKILL_ROOT/scripts/measure_context.py`，仅按 artifact 大小估算；`medium/high` 切换 compact/batch，`risk=critical` 停止模型注入并写 partial checkpoint。
-- 每个 Phase 和维度完成后立即落盘 checkpoint，不依赖对话内存保存唯一状态。
+- 每个 Phase 边界调用 `$SKILL_ROOT/scripts/measure_context.py`，按文件大小估算上下文用量。`medium/high` 时改用摘要或分批读取。`risk=critical` 时停止向模型发送数据，保存已完成部分的断点。
+- 每个 Phase 和维度完成后保存断点。仅输入内容、规则、配置、范围、工具版本和可用性、数据版本均匹配时复用。ELF 的 `--profile` 要与本次范围相同，另有配置文件时传 `--config`。
 - 读取 JSON/报告前先检查字节数；优先读取紧凑摘要，必要时使用 `offset/limit` 分段。
-- 不把完整路径数组写入 Scan Plan 或模型上下文；路径只写 list 文件，Pi 只读不超过 64 KiB 的摘要。
-- 文件分片每组绝对上限 50 个；先调用 `normalize_shards.py` 确定性拆分超限 shard，再调用 `validate_shards.py`。超过 16 片依据 `execution_batches` 分批串行，不得增大单片上限。
+- 完整路径只写入清单文件。扫描计划和模型上下文仅保留引用。客户端读取的摘要不超过 64 KiB。
+- 每个分片最多 50 个文件。先用 `normalize_shards.py` 拆分超限分片，再用 `validate_shards.py` 校验。超过 16 片时依据 `execution_batches` 分批串行执行，不得增大单片上限。
 - 调用 `references/tool-cli-contracts.json` 登记的运行期 CLI 前必须读取对应机器契约并按 argv 数组（`shell=False` 语义）执行；code 2 只归类为 `cli_contract_error`，3=warn/degraded、4=failed、5=blocked、6=critical，禁止猜参数重试。文件清单必须先经 `resolve_artifact.py` 解析。
-- 工具失败只在终端输出一行分类，命令、argv、退出码和截断 stderr 写审计 JSON。
-- 禁止用 shell heredoc 临时编写 findings 转换、grep evidence 读取或“补齐维度”Python；safe-grep 样本复核必须先调用 `summarize_grep_evidence.py`，消费 `samples[].match` 的版本化 schema。必须使用版本化脚本并先通过 `py_compile`/测试。维度没有可信结果时写 `blocked/degraded/skipped/unverified` 覆盖状态，不得补默认 PASS。
-- Phase 3 调用 `report_pipeline.py`，由其按 manifest 对综合报告和 13 个维度报告执行 `build_report_values.py`、`render_template.py` 和 `audit_render.py`；strict 缺必填字段返回 4，不得原样重试或打印 traceback。
+- 工具失败时，终端只显示一行分类。命令、argv、退出码和截断后的 stderr 须脱敏后写入审计 JSON。
+- `safe_grep.py` 样本须经 `summarize_grep_evidence.py` 处理，按版本读取 `samples[].match`。转换脚本须纳入版本管理，通过 `py_compile` 和测试。禁止通过 shell heredoc 临时转换结果、解析证据或补写缺失维度。无可信依据时记录阻断、降级、跳过或未验证的原因，不得默认通过。
+- Phase 3 用 `report_pipeline.py` 批量调用 `build_report_values.py`、`render_template.py` 和 `audit_render.py` 的内部函数。缺少必填字段时返回 4，不得原样重试或打印 traceback。用 `scripts.report_publish.verify_publication(path)` 验证整批文件。核对 `conclusion` 和 `coverage_status` 后再报告结果。

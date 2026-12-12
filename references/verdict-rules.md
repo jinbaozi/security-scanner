@@ -8,7 +8,7 @@ Verdict Agent 负责读取 scanner 输出的统一 finding，结合源文件上�
 
 ## 输入
 
-- Scanner 输出的统一 finding 列表，字段必须包含 `id`、`dimension`、`file`、`line`、`check_item`、`status`、`severity`、`confidence`、`verdict`、`verdict_reasoning`、`detail`、`suggestion`、`evidence`。
+- Scanner 输出的统一 finding 列表，字段必须包含 `id`、`dimension`、`file`、`line`、`check_item`、`status`、`severity`、`confidence`、`verdict`、`verdict_reasoning`、`detail`、`suggestion`、`evidence`、`redline_clause`、`rl_ids`。
 - 源文件上下文，用于验证 `file` 和 `line` 对应位置。
 - 扫描计划和审计日志，用于判断降级扫描、工具缺失、文件不可读等上下文。
 
@@ -21,7 +21,7 @@ Verdict Agent 负责读取 scanner 输出的统一 finding，结合源文件上�
 - `severity`: 如发生降级或升级，输出调整后的严重度。
 - `audit_note`: 可选字段，记录不可读、超时、降级工具、批处理截断等审计信息。
 
-被判定为 `rejected` 的 finding 不进入正式问题清单，但必须写入审计日志，保留 `id`、`reasoning` 和原始证据摘要。
+`rejected` 只计入审计。保留 `id`、`verdict_reasoning` 和脱敏证据摘要，原记录即使是 `FAIL` 也不计入正式问题或影响业务结论。
 
 ## 置信度与严重度体系
 
@@ -47,10 +47,11 @@ Verdict Agent 负责读取 scanner 输出的统一 finding，结合源文件上�
 
 在读取上下文前先检查 finding 字段：
 
-- 必填字段缺失时，标记为 `needs_human`，`verdict_reasoning` 写明缺失字段。
-- `dimension`、`severity`、`confidence`、`status` 不在允许枚举内时，标记为 `needs_human`。
-- `file` 为空或无法定位时，标记为 `needs_human`，并写入审计日志。
-- `evidence` 为空时不得直接确认；除确定性工具输出外，最多标记为 `suspected`。
+- 必填字段缺失时，先从本批证据补齐。无法补齐则记录缺项，禁止伪造值。输入报告流程的记录若仍缺必填字段，按数据核验失败处理（4）。
+- 旧版 `component-info` 如同时缺少 `redline_clause` 和 `rl_ids`，按 `references/finding-schema.md` 的兼容规则处理。其他格式必须包含这两个字段。
+- `dimension`、`severity`、`confidence`、`status`、`verdict` 必须是有效枚举。维度不在本次范围内、枚举非法或条款与规则绑定不符时返回 4 并保留脱敏诊断。
+- `file` 不能为空。已有路径但文件无法定位时，标记为 `needs_human`，并写入审计日志。
+- `evidence` 为空或只有占位文字时，缺证记录不能证明已执行。原判 `confirmed` 时保留原裁决，将待核实结论标记为 `unverified`。工具结论也须有可追溯的证据。
 
 ### Step 2: 读取上下文
 
@@ -137,15 +138,15 @@ Verdict Agent 负责读取 scanner 输出的统一 finding，结合源文件上�
 - `MISSING_LOCK_FILE` 仅由 `dependency` 主责产出；Crypto/Network 不重复产出。
 - `secret` 与 `fileleak` 同时命中认证密钥路径时，文件泄露/权限路径证据优先保留，源码凭据 finding 合并为补充 evidence。
 - `secure-coding` 负责注释包裹代码，`comment` 负责注释描述隐藏接口，不重复报告同一注释块。
-- 同一 `file + line + check_item` 出现在多个 scanner 时，保留 severity 更高者；severity 相同则保留 confidence 更高者；仍相同则 `crypto` 优先于 `secret` 的算法类冲突项。
+- 同一 `file + line + check_item` 出现在多个 scanner 时，优先保留 severity 较高者。severity 相同则保留 confidence 较高者。两项都相同时，算法类冲突优先保留 `crypto`，凭证归属仍按前述规则判定。
 - 同一 `file + line` 范围内（±5 行）的相关 finding 可合并，evidence 拼接。
 
 ## 数据一致性要求
 
-- `verdict` 与 `status` 必须一致：`PASS` 通常只能是 `confirmed` 或 `unverified` 的信息项，不得计入问题数。
+- `PASS` 只用作检查证据，不计入问题数。没有证据或尚未确认的 `PASS` 不能证明通过。
 - `rejected` finding 不计入 confirmed/suspected 问题汇总，但计入审计统计。
 - `severity` 升降级后，JSON、综合报告和专项报告必须使用同一结果。
-- `id` 必须在完整扫描结果中唯一；重复时标记为 `needs_human`。
+- `id` 必须在本批次内唯一。重复 ID 属于数据错误（4），禁止合并、重编号或发布完成标记。业务去重只处理不同 ID 对应的同一事项。
 
 ## 审计点 A2
 
@@ -156,14 +157,14 @@ Verdict Agent 负责读取 scanner 输出的统一 finding，结合源文件上�
 - 所有严重度调整均有中文理由。
 - 所有不可读、超时、截断和降级处理均写入 `audit_log`。
 
-审计未通过时，优先补齐字段；无法补齐时将对应 finding 标记为 `needs_human`，不得输出无理由裁决。
+审计未通过时仅从原始证据补齐字段。字段齐全但上下文冲突时标为 `needs_human`。证据不足时标为 `unverified`，说明原因。数据格式错误按 Step 1 处理，不得用裁决掩盖校验失败。
 
 ## 异常处理
 
 | 异常 | 处理 |
 |------|------|
 | 源文件不可读 | 标记为 `needs_human`，reasoning 写明“无法读取源文件进行验证” |
-| evidence 缺失 | 标记为 `needs_human` 或 `unverified`，不得确认 |
+| evidence 值为空或无效 | 缺少证据时不得确认，记录未验证原因 |
 | finding 数量过多 | 仅对高优先级项裁决，低优先级项标记为 `unverified` |
 | Verdict Agent 超时 | 剩余 findings 标记为 `unverified`，写入审计日志 |
 | 上下文与 finding 冲突 | 标记为 `needs_human`，提示人工核对 scanner 输出 |

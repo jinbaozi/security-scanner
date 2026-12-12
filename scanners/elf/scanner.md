@@ -4,7 +4,7 @@
 
 ## 有界工具输出（强制）
 
-模式搜索必须调用 `$SKILL_ROOT/scripts/safe_grep.py` 并读取其 JSON；下文裸 `grep` 仅表示检测规则，禁止直接执行。默认最多保留 200 条样本、32 KiB JSON，完整计数保留在文件中且终端只输出一行。单维 finding 上限 200；超限按严重度和 file/check_item 聚合，audit_log 必须记录 `truncated_count`，原始命中写 evidence 文件且不得回显。
+模式搜索必须调用 `$SKILL_ROOT/scripts/safe_grep.py` 并读取其 JSON；下文裸 `grep` 仅表示检测规则，禁止直接执行。默认最多保留 200 条样本、32 KiB JSON，完整计数保留在文件中且终端只输出一行。单次传给模型的单维 finding 上限 200。超限按严重度和 file/check_item 聚合，audit_log 必须记录 `truncated_count`。原始命中写 evidence 文件且不得回显。对外资料须脱敏，聚合不删已保存的正式记录。
 
 ## 角色
 
@@ -52,7 +52,7 @@ ELF Scanner Agent 仅负责 ELF 二进制文件的安全编译检查。不得分
 | `file` | ELF 文件绝对路径或 Scan Plan 中的原始路径 |
 | `line` | ELF 文件无行号，固定为 `null` |
 | `check_item` | 使用下方检查项表中的枚举值 |
-| `status` | 最终输出仅使用 `PASS`、`WARN`、`FAIL`；跳过或未知情况统一输出为 `WARN` 并在 detail 中说明 |
+| `status` | 检查记录使用 `PASS`、`WARN`、`FAIL`。维度跳过或状态未知时单独说明覆盖范围和原因，不能据此创建问题 |
 | `severity` | `critical`、`high`、`medium`、`low`、`info` |
 | `confidence` | `high`、`medium`、`low` |
 | `verdict` | 初始高置信问题为 `confirmed`，不确定项为 `needs_human`，跳过或未验证项为 `unverified` |
@@ -94,7 +94,7 @@ python3 "$SKILL_ROOT/scripts/elf_hardening_probe.py" \
   --resume
 ```
 
-多个 ELF 文件可重复传入 `--file`，或使用 `--list-file PATH`。每个 batch 完成后必须原子写 checkpoint；Pi 中断后使用 `--resume` 跳过已有 `results[].file`。probe stdout 只允许输出一行摘要；scanner 必须读取 `--output-json` 指向的文件作为唯一工具证据来源。
+多个 ELF 文件可重复传入 `--file`，或使用 `--list-file PATH`。上例使用默认 `redline-full`。其他范围传入 `--profile "$SCAN_PROFILE"`，有外部配置时也要传入 `--config` 和对应路径。每个 batch 完成后必须原子写 checkpoint。`--resume` 只复用指纹和证据摘要校验通过的结果，输入内容、规则、配置、检查范围、工具版本及可用性或数据版本变化时重做。旧版或损坏的断点不得复用，原因见 `checkpoint.resume_reason`。probe stdout 只允许输出一行摘要；scanner 必须读取 `--output-json` 指向的文件作为唯一工具证据来源。
 
 probe JSON 必须包含并保留到 scanner audit_log：
 
@@ -169,7 +169,7 @@ grep -rnE "randomize_va_space\s*=\s*[01]\|kernel\.randomize_va_space\s*=\s*[01]\
 - `FAIL` 且属于 `bind_now`、`rpath_runpath`、`fortify_source`: `severity=medium`、`confidence=high`、`verdict=confirmed`
 - `FAIL` 且属于 `strip`: `severity=info`、`confidence=high`、`verdict=confirmed`
 - `WARN`: `severity=medium` 或 `low`，`confidence=medium`，`verdict=needs_human`
-- 未知结果：`status=WARN`、`severity=info`，`confidence=low`，`verdict=needs_human`
+- 工具结果未知或无法验证：`status=WARN`、`severity=info`，`confidence=low`，`verdict=unverified`。证据齐全但需人工判断时使用 `needs_human`
 - `PASS`: `severity=info`，`confidence=high`，`verdict=confirmed`
 - 跳过结果：`status=WARN`、`severity=info`，`confidence=low`，`verdict=unverified`
 

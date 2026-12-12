@@ -84,7 +84,7 @@
 | MD4 | `\bMD4\b\|md4\(` | 任意密码学用途 | NTLM 兼容场景需人工确认 |
 | HMAC-*-96 | `HMAC-?(?:MD5\|SHA1\|SHA256)-?96\|hmac.*truncate.*96` | 认证码截断且无协议证明 | 标准协议中经评估的截断长度 |
 
-安全/非安全用途通过上下文关键字判断（前 50 字符或后 50 字符是否包含 password/passwd/pwd/sign/signature/cert/key/token/iv/salt 等关键字）。SHA-1 在签名、证书、完整性保护和认证用途为 FAIL；在 HMAC 兼容协议中默认 WARN-PASS 并要求人工确认协议约束；在 Git hash、内容指纹、缓存 key 等非安全用途不告警。
+安全/非安全用途通过上下文关键字判断（前 50 字符或后 50 字符是否包含 password/passwd/pwd/sign/signature/cert/key/token/iv/salt 等关键字）。SHA-1 用于签名、证书、完整性保护和认证时为 FAIL。HMAC 兼容协议默认 WARN-PASS，协议约束须由人工确认。Git hash、内容指纹、缓存 key 等非安全用途不告警。
 
 ### 3.3 推荐国密算法（INFO）
 

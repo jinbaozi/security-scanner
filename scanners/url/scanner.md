@@ -4,7 +4,7 @@
 
 ## 有界工具输出（强制）
 
-模式搜索必须使用本维 `references/public-addresses.regex`，该资源由 `meta.yaml` 以 `scope=tool` 登记，只允许交给 `$SKILL_ROOT/scripts/safe_grep.py` 本地加载。文件清单必须先由 `resolve_artifact.py` 从规范化 Scan Plan 的 `file_lists` 解析；禁止猜测文件名、创建 `/tmp` 规则、使用进程替换或执行裸 `grep/find`。默认最多保留 200 条样本、32 KiB JSON，完整计数保留在文件中且终端只输出一行。单维 finding 上限 200；超限按严重度和 file/check_item 聚合，audit_log 必须记录 `truncated_count`，原始命中写 evidence 文件且不得回显。
+模式搜索必须使用本维 `references/public-addresses.regex`，该资源由 `meta.yaml` 以 `scope=tool` 登记，只允许交给 `$SKILL_ROOT/scripts/safe_grep.py` 本地加载。文件清单必须先由 `resolve_artifact.py` 从规范化 Scan Plan 的 `file_lists` 解析；禁止猜测文件名、创建 `/tmp` 规则、使用进程替换或执行裸 `grep/find`。默认最多保留 200 条样本、32 KiB JSON，完整计数保留在文件中且终端只输出一行。单次传给模型的单维 finding 上限 200。超限按严重度和 file/check_item 聚合，audit_log 必须记录 `truncated_count`。原始命中写 evidence 文件且不得回显。对外资料须脱敏，聚合不删已保存的正式记录。
 
 ## 角色
 
@@ -51,7 +51,7 @@ URL Scanner Agent 仅负责检测源码和配置文件中的公网地址暴露�
 | `dimension` | 固定为 `url` |
 | `line` | 匹配所在行；无法定位时为 `null` |
 | `check_item` | `hardcoded_public_url`、`hardcoded_public_ip`、`hardcoded_email`、`hardcoded_domain`、`insecure_http`、`internal_address` |
-| `status` | 最终输出仅使用 `PASS`、`WARN`、`FAIL`；跳过或未知情况统一输出为 `WARN` 并在 detail 中说明 |
+| `status` | 检查记录使用 `PASS`、`WARN`、`FAIL`。维度跳过或状态未知时单独说明覆盖范围和原因，不能据此创建问题 |
 | `severity` | `critical`、`high`、`medium`、`low`、`info` |
 | `confidence` | `high`、`medium`、`low` |
 | `verdict` | `confirmed`、`suspected`、`rejected`、`needs_human`、`unverified` |

@@ -16,27 +16,22 @@
 
 ## 工具清单
 
-| 级别 | 工具 | 用途 |
-|------|------|------|
-| 核心 | `grep`、`find` | 文本搜索与文件发现 |
-| 重要 | `file`、`stat`、`checksec` | 类型、权限、ELF 加固 |
-| 降级备选 | `readelf`、`objdump`、`xxd`、`od`、`python3` | ELF/解析降级 |
-| RPM 物化 | `rpm2cpio`、`cpio`、`rpmbuild`、`patch`、`tar` | SRPM `%prep` / RPM 展开 |
-| 可选 | `dnf` | 仅用户授权后的 `dnf builddep` |
-| 可选 | `jq`、`xmllint` | 结构化解析；可降级到 python3 |
+| 用途 | 要求与边界 |
+|------|------|
+| 预检、目录清单、计划、报告与核验 | Python 3.10+ 标准库。无需外部 `grep`、`find`、`file`、`stat`、`jq` 或网络 |
+| 旧版配置 | 不符合 JSON 子集的 YAML 需 PyYAML。缺少时返回 5，保留转换提示 |
+| ELF | `checksec`。确认不可用后才可按规则使用 `readelf`、`objdump` |
+| RPM | `rpm2cpio` 和 `cpio` 用于解包，`rpm` 用于核验 |
+| SRPM | 另需 `rpmbuild`，构建脚本可能要求 `patch`、`tar` |
 
 ## 执行步骤
 
-1. 检测运行时：`uname`、`python3`/`bash` 可用性。
-2. 按上表 `which` 检查工具；记录 `available` / `missing` / `broken`。
-3. 对 `checksec` 等二进制做一次 `--help` 或等价 probe；共享库缺失记 `broken`。
-4. 可选：探测 NVD/OSV 可达性；不可达则 degraded 到内置 `library-vuln-caps.md`，不阻断。
-5. 若核心/重要工具缺失：**阻断**，用 `question` 让用户选：手动安装 / 自动安装 / 接受降级。
-6. 用户选自动安装时再检查 root/sudo；失败则再次询问是否接受降级。
-7. 用户拒绝降级 → `blocked`，输出安装指南并终止。
-8. 输出依赖报告：`ready` / `degraded`（须有 `user_approval_ref` / `user_approved_degraded`）/ `blocked`。
-
-RPM 说明：`dnf` 缺失只影响 builddep 修复路径；扫描 `.src.rpm` 时缺少物化工具会导致 A-0 blocked。不得静默执行 `dnf builddep`。
+1. 按 `orchestration/router.md` 核对授权。预检用 `pi_preflight.py`，保留旧版 Pi 路径。按客户端声明检查命令执行、目标和规则读取、独立报告写入权限。不能启动脚本时，客户端记录阻断原因。不具备子会话能力的客户端按维度串行。
+2. 检查 `pi-preflight.json` 的 `status` 与 `errors`。预检验证配置、模板、资源和工具参数表。预检通过只代表可以开始，不代表外部工具已经实测。
+3. 仅核对选定范围和实际输入用到的工具。可用标准库 `shutil.which` 定位命令。需要核实可用性时按工具规范执行带超时的版本或帮助查询。记录实测版本与可用性，禁止从命令名称推断结果。
+4. 如果缺少专项工具，写明受影响的检查项、证据和可用替代方式，其他检查继续。无可用替代方案时标记 `blocked` 或 `unverified`。禁止在检查期间联网、安装软件或请求提权。
+5. SRPM 的 `%prep` 必须获得用户授权（`--allow-prep`），宿主须确认输入只读、断网、非特权隔离（`--isolated-prep`）。仅传入参数无法建立隔离。缺一项则停止这一步，注明缺口。保留 `--allow-builddep` 旧参数，禁止同进程提权执行 `dnf builddep`。需要安装依赖时另行授权，在扫描环境外准备。
+6. 旧式 YAML 缺少 PyYAML 时，在已具备 PyYAML 的维护环境用 `yaml.safe_load` 读入，再以 `json.dumps` 转成 UTF-8 JSON，保留原路径。条款映射只转换其配置代码块，不得改动规范正文。
 
 ## 终端摘要
 
@@ -44,12 +39,6 @@ RPM 说明：`dnf` 缺失只影响 builddep 修复路径；扫描 `.src.rpm` 时
 Phase -1: 环境预检 PASS status=ready|degraded missing_tools=N degraded_items=N
 ```
 
-## 安装提示（按需展示）
-
-- Fedora/RHEL: `sudo dnf install -y binutils file xxd python3 checksec`
-- Debian/Ubuntu: `sudo apt install -y binutils file xxd python3`
-- 物化额外：`rpm2cpio cpio rpm-build patch tar`
-
 ## 降级记录
 
-任何 `degraded` 必须含 `unavailable_proof` 或 `user_approval_ref`。`confirmed_unavailable` 可用于技术降级；`invocation_error` / `parse_error` 不得写成 degraded。
+任何 `degraded` 必须含 `unavailable_proof` 或 `user_approval_ref`。只有 `confirmed_unavailable` 或 `user_approved_degraded` 才能降级。参数错误和解析失败不得记为工具缺失。

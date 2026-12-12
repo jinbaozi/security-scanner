@@ -4,8 +4,8 @@
 
 ## 默认门禁
 
-- 单个维度单次输出的 finding 上限 200。
-- 原始命中、工具输出和完整路径写入 `security-reports/evidence/<dimension>/`，不得直接回显。
+- 单个维度单次传给模型的 finding 上限 200。该限制不裁减已落盘的正式记录。专项报告另按每页预览限制处理，按 ID 核对完整记录。
+- 原始命中、工具输出和完整路径写入 `security-reports/evidence/<dimension>/`，仅在受控环境中复核，不直接回显。对外报告、JSON、审计和日志均须脱敏。
 - 超过 200 时先按 `file + check_item + verdict + redline_clause` 聚合重复项，再按 `critical > high > medium > low > info` 保留代表性 finding。
 - critical/high 不得因低严重度大量命中而被截断。
 - 聚合 finding 必须给出命中总数、代表样本和原始证据引用。

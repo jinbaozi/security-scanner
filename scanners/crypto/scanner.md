@@ -4,7 +4,7 @@
 
 ## 有界工具输出（强制）
 
-模式搜索必须调用 `$SKILL_ROOT/scripts/safe_grep.py`；弱算法基础模式固定使用本目录 `references/weak-crypto.regex` 并通过 `--pattern-file` 传递，其他复杂模式也必须来自 `meta.references` 声明的版本化规则文件，禁止 shell 拼接。其 JSON 契约为 `artifact_type=safe_grep_result`、`schema_version=1.0`，样本文本字段固定为 `samples[].match`；复核前必须调用 `$SKILL_ROOT/scripts/summarize_grep_evidence.py`，禁止 heredoc 直接读取 JSON。下文裸 `grep` 仅表示检测规则，禁止直接执行。默认最多保留 200 条样本、32 KiB JSON，完整计数保留在文件中且终端只输出一行。单维 finding 上限 200；超限按严重度和 file/check_item 聚合，audit_log 必须记录 `truncated_count`，原始命中写 evidence 文件且不得回显。
+模式搜索必须调用 `$SKILL_ROOT/scripts/safe_grep.py`；弱算法基础模式固定使用本目录 `references/weak-crypto.regex` 并通过 `--pattern-file` 传递，其他复杂模式也必须来自 `meta.references` 声明的版本化规则文件，禁止 shell 拼接。其 JSON 契约为 `artifact_type=safe_grep_result`、`schema_version=1.0`，样本文本字段固定为 `samples[].match`；复核前必须调用 `$SKILL_ROOT/scripts/summarize_grep_evidence.py`，禁止 heredoc 直接读取 JSON。下文裸 `grep` 仅表示检测规则，禁止直接执行。默认最多保留 200 条样本、32 KiB JSON，完整计数保留在文件中且终端只输出一行。单次传给模型的单维 finding 上限 200。超限按严重度和 file/check_item 聚合，audit_log 必须记录 `truncated_count`。原始命中写 evidence 文件且不得回显。对外资料须脱敏，聚合不删已保存的正式记录。
 
 ## 角色
 
@@ -54,7 +54,7 @@ Crypto Scanner Agent 仅负责检测源码、配置文件和依赖声明中的�
 | `dimension` | 固定为 `crypto` |
 | `line` | 匹配所在行；无法定位时为 `null` |
 | `check_item` | `insecure_symmetric`、`insecure_asymmetric`、`insecure_hash`、`credential_storage`、`pseudo_encryption`、`insecure_random`、`library_vuln`、`legacy_protocol_crypto`、`custom_algorithm` |
-| `status` | 最终输出仅使用 `PASS`、`WARN`、`FAIL`；跳过或未知情况统一输出为 `WARN` 并在 detail 中说明 |
+| `status` | 检查记录使用 `PASS`、`WARN`、`FAIL`。维度跳过或状态未知时单独说明覆盖范围和原因，不能据此创建问题 |
 | `severity` | `critical`、`high`、`medium`、`low`、`info` |
 | `confidence` | `high`、`medium`、`low` |
 | `verdict` | 高置信真实问题为 `confirmed`，不确定项为 `needs_human` 或 `unverified`，误报为 `rejected` |

@@ -1,12 +1,10 @@
 # 安全合规扫描器（Security Compliance Scanner）
 
-面向 AI 编码工具的安全合规扫描 SKILL。它不是独立 CLI 程序，而是一组结构化 Markdown 指令文件，由 Claude Code、Codex、OpenCode、Pi Agent 等 AI 编码助手按阶段加载并执行。Claude Code、Codex、OpenCode、Pi Agent 使用同一共享报告契约。
+Pi Agent、OpenCode、DeepSeek Harness（dsh）、Codex 和 Claude Code 可以按阶段加载本项目的说明，调用 Python 脚本检查交付物。40 条安全红线中，1 条由程序检查，25 条还需人工判断，14 条由人工核实。
 
 ## 项目简介
 
-本 SKILL 用于对源码、配置、脚本、交付包和 ELF 二进制文件进行 13 维度安全合规检查，并生成简体中文报告。
-
-报告阶段固定生成最终汇总报告 + 13 个维度独立详细报告。`scan_profile` 只影响扫描调度强度，不影响最终报告产物数量；profile 跳过、条件跳过、工具缺失、降级或失败的维度也会生成占位报告。
+检查对象包括源码、配置、脚本、交付包和 ELF 二进制文件。报告固定 13 份维度独立详细报告，profile 跳过的维度也会生成占位报告。例如，`redline-binary` 只检查 4 个维度，其余 9 份报告说明未查原因。
 
 适用场景：
 
@@ -14,14 +12,14 @@
 |------|------|
 | 开发者自检 | 在提交或交付前发现明显安全合规问题 |
 | 安全审计 | 对交付包进行结构化复核 |
-| AI 辅助审查 | 由 AI agent 编排预检、侦察、扫描、裁决和报告 |
+| AI 辅助审查 | 由客户端安排预检、输入准备、文件分类、检查、复核和报告生成 |
 
 支持目标：
 
 - C/C++、Go、Python、Shell、Java、JavaScript、YAML/XML/JSON 等源码和配置。
 - 源码 + ELF 二进制混合目录。
 - 包含脚本、证书、日志、临时文件的交付包目录。
-- `.src.rpm`、binary `.rpm` 以及包含 RPM/SRPM 的目录；扫描前会先物化 SRPM `%prep` 后源码树和 binary RPM 文件系统视图。
+- `.src.rpm`、`.rpm` 及包含这两种包的目录。二进制包解包后检查文件系统。SRPM 须经授权，在隔离环境执行 `%prep` 后检查源码。
 
 ## 扫描维度
 
@@ -34,16 +32,16 @@
 | 5 | 敏感文件泄露 | `.env`、私钥、证书密钥、日志、临时文件、备份文件、core dump |
 | 6 | 文件权限 | setuid/setgid、world-writable、异常可执行脚本 |
 | 7 | 密码学合规 | 对称/非对称/Hash 算法、伪加密、随机数 API、不安全协议、库版本知识库匹配 |
-| 8 | 网络协议与端口 | 通信协议（SSHv2/TLS1.2/TLS1.3）、监听端口、声明 vs 实际对账 |
-| 9 | 组件基础档案 | 架构类型、默认账号、个人数据处理、root 启动需求、声明 vs 实际对账 |
+| 8 | 网络协议与端口 | 通信协议（SSHv2/TLS1.2/TLS1.3）、监听端口、核对通信声明与实际配置 |
+| 9 | 组件基础档案 | 架构类型、默认账号、个人数据处理、root 启动需求、核对申报信息与检查记录 |
 | 10 | 依赖组件风险 | 依赖清单、锁文件、嵌入库、版本与已知漏洞风险 |
 | 11 | 安全编码规范 | 危险 API、输入校验、资源管理、异常处理等编码风险 |
 | 12 | 完整性校验 | 交付物校验和、签名、来源可信与篡改风险 |
-| 13 | 内容合规 | 许可证、敏感文本、违规内容和合规声明风险 |
+| 13 | 内容合规 | 文档、界面文字、地图资源和敏感文本。许可证及合规声明风险须人工复核 |
 
 ## Scan Profiles
 
-扫描 profile 决定 Phase 1 可调度的维度集合：
+`scan_profile` 决定 Phase 1 计划检查哪些维度。
 
 | Profile | 维度范围 | 说明 |
 |---------|----------|------|
@@ -51,53 +49,52 @@
 | `redline-full` | `elf`、`url`、`secret`、`comment`、`fileleak`、`permission`、`crypto`、`network`、`component-info`、`dependency`、`secure-coding`、`integrity`、`content-compliance` | 完整红线扫描（默认），覆盖全部 13 维 |
 | `redline-binary` | `elf`、`fileleak`、`permission`、`dependency` | 面向二进制或交付包的快速扫描 |
 
-未指定 profile 时默认使用 `redline-full`。非法 profile 会导致 Orchestrator `FAIL`，不会进入 Phase 1 扫描。Profile 表示目标维度集合；实际执行维度由 registry 发现结果与 profile 取交集决定，未发现的 profile 维度会记录为覆盖缺口。
-
-Profile 只决定 Phase 1 扫描调度，不决定 Phase 3 报告数量。Reporter 始终以 `templates/report-manifest.yaml` 中全部 13 个维度作为 `reporting_dimensions`，生成 13 份维度独立详细报告。
+范围名称无效时停止执行，不进入 Phase 1。注册表找不到计划内的维度时，报告会列出覆盖缺口。
 
 ## 系统要求
 
-### 必需环境
+运行需要 **Python 3.10 或以上版本**。客户端须能执行命令、读取规则和目标、写入独立的报告目录。没有子会话时，客户端逐个维度检查。模型由客户端选择。
 
-- 一个能加载 SKILL 的 AI 编码工具。
-- 用户提供待扫描目标路径。
-- 基础 shell 环境。
+预检用 `--agent` 指定[客户端 ID](#使用方式)，用 `--capabilities` 传入实际授权的能力。必需项为 `command,read_target,read_skill,write_report`。支持子会话时追加 `subagent`。访问权限由宿主控制。
 
-### 外部工具
+| 任务 | 所需环境 |
+|------|----------|
+| 预检、普通目录清单、检查计划、报告与核验 | Python 标准库。支持 `python3 -BS`，不依赖 `grep`、`find`、`file`、`stat` 或网络 |
+| ELF 专项 | 优先使用 `checksec`。确认不可用后使用 `readelf` 和 `file`，注明未覆盖项 |
+| RPM 解包与校验 | 解包需要 `rpm2cpio`、`cpio`。包校验需要 `rpm` |
+| SRPM 源码准备 | 另需 `rpmbuild`，以及构建脚本用到的 `patch`、`tar` 等工具 |
+| 旧式 YAML 配置 | 需要 PyYAML。可在有 PyYAML 的环境用 `yaml.safe_load` 读取，再用 `json.dumps` 转为 UTF-8 JSON，保留原路径 |
+| 开发和维护 | [独立报告验收](#离线验收)只用 Python 标准库。完整测试套件需 pytest，旧格式兼容测试另需 PyYAML。Excel 导入需 openpyxl |
 
-预检阶段会检测工具并按降级链处理：
+缺少专项工具只影响相关检查。扫描过程中禁止安装软件或联网。
 
-| 工具 | 用途 | 级别 |
-|------|------|------|
-| `grep` | 文本搜索 | 核心 |
-| `find` | 文件发现 | 核心 |
-| `file` | 文件类型识别 | 重要 |
-| `stat` | 权限检查 | 重要 |
-| `checksec` | ELF 安全编译检查 | ELF 维度核心 |
-| `readelf` / `objdump` | ELF 降级检查 | 降级备选 |
-| `xxd` / `od` | ELF magic bytes 检测 | 降级备选 |
-| `python3` | 注释提取和复杂解析 | 可选/降级备选 |
-| `rpm2cpio` / `cpio` | RPM/SRPM 解包 | RPM 输入核心 |
-| `rpmbuild` / `patch` / `tar` | SRPM `%prep` 源码物化 | SRPM 输入核心 |
-| `dnf` | 用户授权后的 `dnf builddep` 修复路径 | 可选；缺失只影响 builddep |
-
-`checksec` 不可用时，ELF Scanner 会尝试使用 `readelf`、`objdump`、`file` 等方案降级。缺少核心工具时，扫描会进入 blocked 状态并输出安装建议。
+SRPM 的 `%prep` 会执行包内脚本。`--allow-prep` 表示用户已授权，`--isolated-prep` 表示宿主已提供输入只读、断网、非特权的隔离环境。两个参数本身不能建立隔离。缺少依赖时，须另行授权并在扫描环境外准备。
 
 ## 使用方式
 
-将 `security-scanner/` 目录挂载到 AI 编码工具的 skill 搜索路径后，在目标项目中发起扫描请求。本项目没有提供独立命令行入口；扫描执行由 AI agent 根据 `SKILL.md`、`orchestration/`、`scanners/`、`references/` 和 `templates/` 中的指令完成。
+把整个目录放到项目根目录下的 `.agents/skills/security-scanner/`，确保入口文件为 `SKILL.md`。Pi、OpenCode、dsh 与 Codex 可共用这一份。Claude Code 使用 `.claude/skills/security-scanner/`。同一客户端只选一个路径，以免加载旧版本。宿主不支持软链接时，复制整个目录并设为只读。
 
-也可以复制整个 `security-scanner/` 目录到对应 skill 目录；下面示例使用软链接，便于后续同步更新。
+| 客户端 | 预检 ID | 调用示例 |
+|---|---|---|
+| Pi Agent | `pi` | `/skill:security-scanner` 后接目标和范围 |
+| OpenCode | `opencode` | `@security-scanner` 后接目标和范围 |
+| DeepSeek Harness | `dsh` | 在启用本地技能和加载工具的会话中发出下方请求 |
+| Codex | `codex` | `$security-scanner` 后接目标和范围 |
+| Claude Code | `claude-code` | `/security-scanner` 后接目标和范围 |
+
+**验证范围**　五个客户端均仅做了模拟验证，覆盖目录布局、权限声明和调用参数。尚未在真实客户端验证技能发现、授权弹窗和模型执行效果。
+
+接入参考文档见 [Pi](https://docs.pi.dev/latest/skills)、[OpenCode](https://opencode.ai/docs/skills) 和 [DeepSeek Harness](https://deepseek-harness.github.io/deepseek-harness/en/reference/subsystems/skills)。
 
 ### 通用提示词模板
 
 ```text
 请使用 security-scanner 对当前目录执行 redline-full 安全合规扫描。
 请严格按 Phase -1 环境预检、Phase -0 输入物化、Phase 0 发现、Phase 1 扫描、Phase 2 裁决、Phase 3 报告生成执行。
-无论 scan_profile 是否跳过部分维度，最终必须在 security-reports/ 生成综合 Markdown、JSON、component-info summary JSON 和 13 份维度独立详细 Markdown 报告；跳过、降级或失败维度也要生成占位报告并写明原因。
+请在 security-reports/ 生成综合 Markdown、综合 JSON、component-info summary JSON 和 13 份维度独立详细 Markdown 报告。逐项说明跳过、降级或失败的原因。
 ```
 
-`redline-full` 是默认完整扫描 profile；需要快速预检时可替换为 `redline-p0`，只看二进制或交付包时可替换为 `redline-binary`。替换 profile 只影响 Phase 1 扫描调度，不改变 Phase 3 固定报告产物。
+要缩小检查范围，可把 `redline-full` 换成[其他预设](#scan-profiles)。
 
 ### Claude Code
 
@@ -115,8 +112,6 @@ claude
 ```text
 /security-scanner
 请使用 security-scanner 对当前目录执行 redline-full 安全合规扫描。
-请严格按 Phase -1 环境预检、Phase -0 输入物化、Phase 0 发现、Phase 1 扫描、Phase 2 裁决、Phase 3 报告生成执行。
-无论 scan_profile 是否跳过部分维度，最终必须在 security-reports/ 生成综合 Markdown、JSON、component-info summary JSON 和 13 份维度独立详细 Markdown 报告；跳过、降级或失败维度也要生成占位报告并写明原因。
 ```
 
 ### Codex
@@ -135,14 +130,12 @@ codex --cd /path/to/project
 ```text
 $security-scanner
 请使用 security-scanner 对当前目录执行 redline-full 安全合规扫描。
-请严格按 Phase -1 环境预检、Phase -0 输入物化、Phase 0 发现、Phase 1 扫描、Phase 2 裁决、Phase 3 报告生成执行。
-无论 scan_profile 是否跳过部分维度，最终必须在 security-reports/ 生成综合 Markdown、JSON、component-info summary JSON 和 13 份维度独立详细 Markdown 报告；跳过、降级或失败维度也要生成占位报告并写明原因。
 ```
 
-One-shot 示例：
+单次调用示例：
 
 ```bash
-codex --cd /path/to/project '$security-scanner 请使用 security-scanner 对当前目录执行 redline-full 安全合规扫描。请严格按 Phase -1 环境预检、Phase -0 输入物化、Phase 0 发现、Phase 1 扫描、Phase 2 裁决、Phase 3 报告生成执行。无论 scan_profile 是否跳过部分维度，最终必须在 security-reports/ 生成综合 Markdown、JSON、component-info summary JSON 和 13 份维度独立详细 Markdown 报告；跳过、降级或失败维度也要生成占位报告并写明原因。'
+codex --cd /path/to/project '$security-scanner 请使用 security-scanner 对当前目录执行 redline-full 安全合规扫描。'
 ```
 
 ### OpenCode
@@ -159,15 +152,13 @@ opencode
 会话内提示：
 
 ```text
-使用 security-scanner skill 对当前目录执行 redline-full 安全合规扫描。
-请严格按 Phase -1 环境预检、Phase -0 输入物化、Phase 0 发现、Phase 1 扫描、Phase 2 裁决、Phase 3 报告生成执行。
-无论 scan_profile 是否跳过部分维度，最终必须在 security-reports/ 生成综合 Markdown、JSON、component-info summary JSON 和 13 份维度独立详细 Markdown 报告；跳过、降级或失败维度也要生成占位报告并写明原因。
+@security-scanner 对当前目录执行 redline-full 安全合规扫描。
 ```
 
 非交互示例：
 
 ```bash
-opencode run "使用 security-scanner skill 对当前目录执行 redline-full 安全合规扫描。请严格按 Phase -1 环境预检、Phase -0 输入物化、Phase 0 发现、Phase 1 扫描、Phase 2 裁决、Phase 3 报告生成执行。无论 scan_profile 是否跳过部分维度，最终必须在 security-reports/ 生成综合 Markdown、JSON、component-info summary JSON 和 13 份维度独立详细 Markdown 报告；跳过、降级或失败维度也要生成占位报告并写明原因。"
+opencode run "使用 security-scanner skill 对当前目录执行 redline-full 安全合规扫描。"
 ```
 
 ### Pi Agent
@@ -185,29 +176,31 @@ mkdir -p .pi/skills
 ln -s /abs/path/to/security-scanner .pi/skills/security-scanner
 ```
 
-亦兼容 `.agents/skills/security-scanner`。会话内由 skill 发现触发，或：
+也可共用 `.agents/skills/security-scanner`。如需指定路径，运行以下命令：
 
 ```bash
 pi --skill /abs/path/to/security-scanner
 ```
 
-Pi 可以从任意待扫描目录启动。运行时将 skill 绝对路径记为 `SKILL_ROOT`，bundled scripts/templates 不依赖当前工作目录。可先执行紧凑预检：
+Pi 可从任意待检查目录启动。脚本和模板相对 `SKILL_ROOT` 定位。以下旧版命令只检查资源与路径，不启动扫描。正式运行须按客户端授权传入 `--agent` 和 `--capabilities`。
 
 ```bash
-python3 /abs/path/to/security-scanner/scripts/pi_preflight.py \
+python3 -B /abs/path/to/security-scanner/scripts/pi_preflight.py \
   --target /abs/path/to/target \
   --output-json /abs/path/to/target/security-reports/pi-preflight.json
 ```
 
-若当前 Pi harness 没有 subagent/session 工具，scanner 会按维度串行执行并逐维落盘，不递归启动 `pi`。
+Pi 没有子会话工具时，依次检查各维度，每完成一项便保存结果。不得递归启动 `pi`。
 
 提示词：
 
 ```text
 请使用 security-scanner 对当前目录执行 redline-full 安全合规扫描。
-请严格按 Phase -1 环境预检、Phase -0 输入物化、Phase 0 发现、Phase 1 扫描、Phase 2 裁决、Phase 3 报告生成执行。
-无论 scan_profile 是否跳过部分维度，最终必须在 security-reports/ 生成综合 Markdown、JSON、component-info summary JSON 和 13 份维度独立详细 Markdown 报告；跳过、降级或失败维度也要生成占位报告并写明原因。
 ```
+
+### DeepSeek Harness（dsh）
+
+在 Git 项目根目录使用 `.agents/skills/security-scanner/SKILL.md`，或使用优先级更高的 `.dsh/skills/security-scanner/SKILL.md`。两者选一，目录中间不要再加分类层。未使用 Git 时以启动目录为准。确认当前配置启用了 `dsh-skill-filesystem` 和 `dsh-tool-skill`，再使用通用提示词。
 
 ## 执行流程
 
@@ -216,7 +209,7 @@ Phase -1: 环境预检
   -> 检测依赖、运行时和降级路径
 
 Phase -0: 输入物化
-  -> SRPM 执行 rpmbuild -bp --nodeps，binary RPM 展开为文件系统根
+  -> 普通目录记录原路径，RPM 解包。SRPM 在授权和隔离条件下执行 %prep
 
 Phase 0: 发现阶段
   -> 基于物化后的 source_roots / binary_roots 分类文件、生成 Scan Plan
@@ -231,10 +224,10 @@ Phase 2: 裁决阶段
   -> 对中低置信度 findings 进行上下文复核
 
 Phase 3: 报告生成
-  -> 输出终端摘要、JSON、最终汇总报告 + 13 个维度独立详细报告
+  -> 输出终端摘要、两份业务 JSON 和 Markdown 报告，核对本次文件清单
 ```
 
-Phase 1 采用 γ-sidecar（gamma sidecar）结构调度 scanner：每个维度都是 `scanners/<dim>/` 下的一组旁挂文件，由 `scanner.md`、`meta.yaml` 和可选 `references/` 组成。Registry 只发现目录，不维护旧式 flat scanner path；新增 scanner 即 drop a directory，让 `discover_scanners()` 读取新目录中的 `meta.yaml` 和 `scanner.md`。实际执行维度由 `discover_scanners()` 发现结果与 `scan_profile` 维度集合取交集得到，未被 profile 选中的维度会记录为 `skipped_by_profile`。
+Phase 1 只调度注册表中符合范围的维度。范围外记为 `skipped_by_profile`，输入不适用记为 `skipped_by_condition`，计划内缺失的维度记为 `missing_profile_dimension`。
 
 审计检查点：
 
@@ -245,11 +238,15 @@ Phase 1 采用 γ-sidecar（gamma sidecar）结构调度 scanner：每个维度�
 | A1 | Scan | scanner 完成状态、schema 合规性、失败阈值 |
 | A2 | Verdict | `confidence`、`verdict`、`verdict_reasoning` 完整性 |
 | A3 | Report | 字段完整性、数据一致性、内容质量、覆盖完整性 |
-| A3c | Report Manifest | 综合 Markdown、JSON、component-info summary JSON 和 13 份维度独立详细报告的实际产物清单完整性 |
+| A3b | Redline | 逐条核对 40 条红线的覆盖状态与人工事项 |
+| A3c | Report Manifest | 核对本批报告、业务 JSON、审计文件和附卷 |
+| A4 | Render | 检查未替换的模板占位符 |
 
 ## 输出格式
 
-Reporter 指令定义三类输出：
+**最终汇总报告 + 13 个维度独立详细报告**
+
+先看汇总中的检查结论、覆盖缺口与待复核项。点击专项报告查看位置、证据和建议。
 
 | 输出 | 文件名模式 |
 |------|------------|
@@ -271,11 +268,13 @@ Reporter 指令定义三类输出：
 | 内容合规专项报告 | `security-reports/report-内容合规-{component_name}-{date}.md` |
 | 组件档案 summary JSON | `security-reports/component-info-summary-{component_name}-{date}.json` |
 
-所有报告统一输出到当前工作目录下的 `security-reports/` 目录。
+目标为目录时，报告默认写入目标下的 `security-reports/`。目标为文件时，写入其父目录下的同名目录。可指定外部目录。报告目录必须在规则目录之外。
+
+`report-pipeline.json` 记录发布批次。用 `scripts.report_publish.verify_publication(path)` 核验完成标记和文件散列，包括两份业务 JSON、主报告与审计、附卷与审计。报告流程退出码 0 表示产物已核验且覆盖完整，3 表示报告已发布但覆盖有缺口。是否发现问题请看 `conclusion`。已确认的失败不会因其他维度缺少证据而消失。
 
 ### Finding Schema
 
-所有 Scanner、Verdict 和 Reporter 使用统一 finding schema：
+扫描、裁决和报告阶段共用同一份[检查记录格式](references/finding-schema.md)。
 
 ```json
 {
@@ -291,7 +290,9 @@ Reporter 指令定义三类输出：
   "verdict_reasoning": "checksec 明确显示 NX disabled，属于确定性二进制安全编译问题。",
   "detail": "NX 位未设置，堆栈可执行，存在安全风险",
   "suggestion": "编译时添加 -Wl,-z,noexecstack 链接参数",
-  "evidence": "checksec 输出: NX disabled"
+  "evidence": "checksec 输出: NX disabled",
+  "redline_clause": "11.2.1",
+  "rl_ids": ["RL-260"]
 }
 ```
 
@@ -300,7 +301,7 @@ Reporter 指令定义三类输出：
 | 字段 | 说明 |
 |------|------|
 | `dimension` | `comment`、`url`、`secret`、`fileleak`、`permission`、`elf`、`network`、`crypto`、`component-info`、`dependency`、`secure-coding`、`integrity`、`content-compliance` |
-| `line` | 按维度解释，源码行号为 integer；注释范围可为 string，如 `"36-50"`；不适用为 `null` |
+| `line` | 源码行号用整数，注释范围可用字符串（如 `"36-50"`），不适用时填 `null` |
 | `status` | `PASS`、`WARN`、`FAIL` |
 | `severity` | `critical`、`high`、`medium`、`low`、`info` |
 | `confidence` | `high`、`medium`、`low` |
@@ -314,8 +315,8 @@ Reporter 指令定义三类输出：
 | `url` | `integer` | `45` |
 | `secret` | `integer` | `32` |
 | `fileleak` | `null` 或 `integer` | `null` |
-| `permission` | `null` | `null` |
-| `elf` | `null` | `null` |
+| `permission` | `null` 或 `integer` | `null` |
+| `elf` | `null` 或 `integer` | `null` |
 | `network` | `integer` 或 `null` | `9` |
 | `crypto` | `integer` 或 `null` | `4` |
 | `component-info` | `integer` 或 `null` | `5` |
@@ -326,17 +327,19 @@ Reporter 指令定义三类输出：
 
 ## 项目结构
 
-当前项目采用 γ-sidecar（gamma sidecar）布局：每个 scanner 位于 `scanners/<dim>/`，目录内包含 `scanner.md`、`meta.yaml`，并可按需附带 `references/`。新增维度时只需放入一个新的 `scanners/<dim>/` 目录，不需要增加扁平化 scanner 文件路径或手工修改调度列表。
+每个检查维度有独立目录 `scanners/<dim>/`，包含说明 `scanner.md`、配置 `meta.yaml` 和可选的 `references/`。下方列出常用文件。
 
 ```text
 security-scanner/
 ├── README.md
 ├── SKILL.md
 ├── scripts/
-│   ├── package_materializer.py
+│   ├── pi_preflight.py / config_io.py
+│   ├── package_materializer.py / directory_inventory.py
 │   ├── normalize_shards.py / validate_shards.py / summarize_scan_plan.py
 │   ├── resolve_scanners.py / resolve_artifact.py / safe_grep.py
 │   ├── content_compliance_probe.py / elf_hardening_probe.py / rpm_integrity_probe.py
+│   ├── report_model.py / report_pages.py / report_publish.py / report_privacy.py
 │   ├── build_report_values.py / render_template.py / audit_render.py / report_pipeline.py
 │   └── export_redline_spec.py / slice_redline_clauses.py
 ├── scanners/
@@ -392,6 +395,7 @@ security-scanner/
 │       ├── meta.yaml
 │       └── scanner.md
 ├── orchestration/
+│   ├── router.md
 │   ├── orchestrator.md
 │   ├── reconnaissance.md
 │   └── reporter.md
@@ -429,21 +433,21 @@ security-scanner/
 
 ### 扩展新维度
 
-新增 scanner 只需要按 γ-sidecar 结构创建 `scanners/<new-dim>/`，并在其中放置 `meta.yaml`、`scanner.md` 和可选 `references/`。Phase 1 由 `discover_scanners()` 自动发现维度，并由 `topological_order()` 根据 `meta.yaml` 中的 `consumes` 依赖决定调度顺序，不需要维护硬编码 scanner 列表；新增 scanner 即 drop a directory。
+注册表从 `scanners/<dim>/` 读取 `meta.yaml` 和 `scanner.md`，按 `consumes` 排序。调整维度范围时，须同步更新 `scripts/config_io.py` 中的维度和范围、条款映射、模板、报告清单与测试。只添加目录会导致预检不通过。
 
-如果新维度需要消费上游 findings，在 `meta.yaml` 中声明 `consumes`，并使用 `inject_as: data`、`severity_filter` 和 `token_budget` 控制注入方式、严重度范围和 token 预算。上游 findings 经 `ScanContext` 中转后作为 data 注入下游 scanner 的 user message，不写入 system prompt。
+新维度需要上游结果时，在 `meta.yaml` 的 `consumes` 中声明依赖。用 `inject_as: data`、`severity_filter` 和 `token_budget` 指定传递方式、严重度范围和 token 预算。`ScanContext` 将上游结果作为数据放入用户消息，不得写入系统提示词。
 
-本地 reference 放在 `scanners/<dim>/references/` 并以相对路径引用；跨维度和跨阶段共享 reference 放在顶层 `references/`。当前共享关系与 `scanners/*/meta.yaml` 保持一致：
+维度专用资料放在 `scanners/<dim>/references/`，用相对路径引用。跨维度或跨阶段的资料放在顶层 `references/`。
 
-| 共享 reference | 引用者 |
+| 共享资料 | 使用阶段 |
 |----------------|--------|
-| `references/allowlists.md` | 由各 scanner `meta.yaml` 声明引用 |
-| `references/finding-schema.md` | Phase 1.5 / 2 / 3 按需注入 |
-| `references/red-line-rules.md` | Pattern 权威源；**不**注入 scanner session，由维内 patterns 使用 |
+| `references/allowlists.md` | 各维度在 `meta.yaml` 中声明 |
+| `references/finding-schema.md` | Phase 1.5 / 2 / 3 按需读取 |
+| `references/red-line-rules.md` | 维护各维度的匹配规则。扫描会话不得直接读取 |
 | `references/library-vuln-caps.md` | crypto、network 等按 `meta.yaml` 声明引用 |
 | `references/dependency-check.md` | Phase -1 环境预检 |
 | `references/verdict-rules.md` | Phase 2 裁决 |
-| `references/redline-mapping.md` / `redline-spec.md` | Phase 3 A3b 仅 |
+| `references/redline-mapping.md` / `redline-spec.md` | 报告阶段核对条款覆盖（A3b） |
 
 ### 白名单和排除规则
 
@@ -457,18 +461,23 @@ security-scanner/
 
 ### 降级策略
 
-降级策略集中在：
+工具缺失或检查中断时，按下列文件确定哪些步骤仍可执行。
 
 - `references/dependency-check.md`
 - `orchestration/orchestrator.md`
 - 各维度 scanner 的“异常处理”或“降级策略”段落
 
-典型降级包括：
+普通目录按文件头和扩展名分类，权限取自文件元数据。大目录拆成分片后分批处理，不能为提速跳过检查。`checksec` 确认不可用时，才允许用 `readelf` 和 `file` 补查。
 
-- `checksec` -> `readelf` / `objdump`
-- `file` -> ELF magic bytes 检测
-- `stat` -> `ls -la` 权限字符串解析
-- 大规模目录 -> 只检查高风险模式或按分片扫描
+## 离线验收
+
+在仓库根目录运行以下命令。只需 Python 标准库，无需安装 pytest 或启动 AI 客户端。
+
+```bash
+python3 -BS tests/test_offline_reports.py
+```
+
+验收使用合成记录，检查三种范围、报告链接、分页边界、脱敏、异常输入和批次重发。客户端模拟验证另计。
 
 ## 测试夹具
 
@@ -498,7 +507,7 @@ security-scanner/
 | `expected/component-info-expected.json` | 组件基础档案 findings baseline |
 | `expected/component-info-summary-expected.json` | 组件基础档案 summary JSON baseline |
 
-可运行的轻量校验：
+以下命令在仓库的上一级目录运行，仅校验脚本语法和样例 JSON 格式。
 
 ```bash
 bash -n security-scanner/tests/fixtures/elf-test/compile-test.sh
@@ -507,44 +516,34 @@ bash -n security-scanner/tests/fixtures/permission-test/setup-permissions.sh
 python3 -m json.tool security-scanner/tests/fixtures/expected/url-expected.json >/dev/null
 ```
 
-注意：`elf-test/compile-test.sh` 需要能生成 ELF 的 Linux 工具链。macOS 默认 Clang/GCC 不能生成 Linux ELF，运行完整 ELF fixture 时可能失败。
+生成 ELF 样本需要 Linux/ELF 工具链。macOS 的默认编译目标为 Mach-O，不能直接用作这些测试的 ELF 样本。
 
 ## 常见问题
 
-### 这是可执行扫描器吗？
+### 怎样启动整套检查？
 
-不是。它是 SKILL 指令包，由 AI agent 读取指令、执行 shell 命令、派发 subagent、汇总结果并生成报告。
+在客户端中选择目标路径和检查范围，按[通用提示词](#通用提示词模板)发起检查。各阶段脚本也可单独调用，完整流程由客户端组织。
 
 ### 可以只扫一个维度吗？
 
-可以让 Phase 1 扫描范围变窄。用户可以在自然语言中指定维度，例如“只检查口令硬编码和公网地址”，Agent 可只加载相关 scanner 和必要 reference 文件，并将其他维度记录为跳过或不适用。
-
-但 Phase 3 仍固定生成 13 份维度独立详细报告。未扫描、跳过、降级或失败的维度必须生成占位报告，并在报告中写明原因。
-
-### 报告一定会包含固定数量的专项报告吗？
-
-是。报告固定 13 份维度独立详细报告，外加 1 份综合 Markdown 报告和 1 份 JSON 结构化数据。profile 跳过的维度也会生成占位报告，并在维度状态摘要、降级输出说明和 A3c 报告产物清单审计中写明原因。综合报告始终包含 redline 40 条覆盖矩阵和人工合规项附录。
+可以在请求中指定维度，例如“只检查文件权限”。保留所选范围和用户限制，记录实际执行的维度。未查的内容须说明原因，不能声称已完成整个范围的检查。
 
 ### 低置信度发现如何处理？
 
-中低置信度 findings 进入 Verdict 阶段，最终标记为 `confirmed`、`suspected`、`rejected`、`needs_human` 或 `unverified`。`needs_human` 和 `unverified` 必须在报告中明确标注。
+裁决阶段会核对中低置信度记录的上下文。疑似、待人工确认和未验证的记录分开列出。已排除项只进入审计，检查通过的证据不计入问题总数。
 
-### 新增维度和老的 6 个维度怎么协调？
+### 多个维度发现同一问题时怎么计数？
 
-crypto / network / component-info / dependency / secure-coding / integrity / content-compliance 等新增维度是老 6 维度的扩展，不是替代。`crypto` 与 `secret` 维度共享凭证字符串匹配结果时，`secret` 优先（其严重度模型更精细）；`crypto` 仅保留算法/协议相关 finding，凭证泄露细节由 `secret` 报告。新维度的 evidence 字段可包含库信息或合规证据，老 6 维度不解析该格式。
+例如，`crypto` 和 `secret` 同时命中一段凭证时，由 `secret` 报告凭证泄露，`crypto` 只保留算法或协议问题。合并依据见[跨维度去重规则](references/verdict-rules.md#跨维度去重权威)。
 
-### 综合报告为什么有"组件档案概览"章节？
+### 在哪里查看组件档案？
 
-为防止报告爆炸（中型项目可能有 200+ finding），综合报告顶部插入一个不带文件/行号的概览表，链接到 3 个详细子报告。审计员先看概览判断有无重大问题，再按需展开子报告。
+打开汇总报告的“检查范围”，点击“组件档案”查看 JSON。要核对协议、端口或算法的申报信息，请对照网络、密码学和组件档案专项报告。
 
-### 推断不出的字段怎么填？
+### 档案字段缺失时怎么处理？
 
-每字段都有 AUTO/INFERRED/MISSING 三种标签：
-- AUTO = 多源验证高置信度
-- INFERRED = 有信号但弱
-- MISSING = 机扫无信号，必须人工补全
-MISSING 字段在 summary JSON 中保留但 value 为空，在 Markdown 报告中以"不适用"或"待人工补全"展示。
+`AUTO` 表示多项证据一致，`INFERRED` 表示依据有限、仍需核实。缺少资料时查看 `missing_fields`，标为 `MISSING` 的字段须由人工补充。仅在确认不适用时标注“不适用”。
 
 ## 说明
 
-本项目用于安全合规审计辅助。AI 扫描结果可能存在误报或遗漏，`critical`、`high`、`needs_human`、`unverified` 结果应结合人工复核后处理。
+扫描可能误报或遗漏。建议人工复核 `critical` 和 `high` 问题。`needs_human` 和 `unverified` 记录须经人工确认，才能作为整改依据。

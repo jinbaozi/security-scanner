@@ -6,7 +6,7 @@
 
 | 阶段 | 允许加载 | 禁止加载 |
 |------|----------|----------|
-| 激活 | `SKILL.md`、本文件 | 任意 `scanners/*`、`templates/*`、`redline-spec.md`、`README.md` |
+| 激活 | `SKILL.md`、`orchestration/router.md` | 本文件全文、任意 `scanners/*`、`templates/*`、`redline-spec.md`、`README.md` |
 | Phase -1 | `references/dependency-check.md` | recon/scanners/templates/verdict |
 | Phase -0 | `scripts/package_materializer.py` 及其帮助/输出 | scanner prompts |
 | Phase 0 | `orchestration/reconnaissance.md` | verdict/reporter/templates |
@@ -17,12 +17,14 @@
 
 不得向用户回显已读文件全文、完整文件清单或原始 JSON；审计细节只写入 `security-reports/`。
 
-## 路径解析与 Pi 能力检测
+## 路径解析与宿主能力检测
 
-- `SKILL_ROOT` = 已加载 `SKILL.md` 的父目录绝对路径；所有 `scripts/`、`scanners/`、`templates/`、`references/` 路径均从此目录解析。
-- `TARGET_ROOT` = 用户输入目标的绝对路径；不得通过切换到 skill 目录改变扫描目标语义。`REPORT_ROOT` 默认是目录目标下的 `security-reports/`，包文件目标则位于其父目录下。
-- Phase -1 首先执行 `python3 "$SKILL_ROOT/scripts/pi_preflight.py" --target "$TARGET_ROOT" --output-json "$REPORT_ROOT/pi-preflight.json"`。
-- harness 有 subagent/session 工具时使用独立 scanner session；Pi 未提供该能力时使用当前 session 串行执行，每次只加载一个维度并立即把结果写入 `security-reports/findings/`。禁止递归启动 `pi`。
+- `SKILL_ROOT` = 已加载 `SKILL.md` 解析符号链接后的真实父目录绝对路径。所有 `scripts/`、`scanners/`、`templates/`、`references/` 路径均从此目录解析。
+- `TARGET_ROOT` = 用户输入目标的绝对路径；不得通过切换到 skill 目录改变扫描目标语义。`REPORT_ROOT` 默认是目录目标下的 `security-reports/`，包文件目标则位于其父目录下。报告目录必须独立于只读规则目录，枚举目标时排除本次和历史报告。
+- Claude Code、Codex、OpenCode、Pi Agent、DeepSeek Harness（dsh）共用同一流程。先确认宿主能执行命令、读取规则和目标、写入独立报告目录。缺少必要能力时停止并说明 `BLOCKED`，能写文件则保存诊断，无法启动脚本时由宿主报告原因，不编造退出码。
+- Phase -1 首先执行 `python3 "$SKILL_ROOT/scripts/pi_preflight.py" --target "$TARGET_ROOT" --agent "$AGENT" --capabilities "$CAPABILITIES" --output-json "$REPORT_ROOT/pi-preflight.json"`。`AGENT` 取 `pi`、`opencode`、`dsh`、`codex` 或 `claude-code`。`CAPABILITIES` 按宿主实际授权填写，以逗号分隔。必需能力为 `command,read_target,read_skill,write_report`，支持子会话再加 `subagent`。旧 Pi 入口兼容不带这两个参数的调用。
+- 各阶段边界及发布前检查规则目录的只读基线，完整性异常立即停止。
+- 宿主支持子会话就按维度分派。无子会话时在当前会话串行执行，每次只加载一个维度，完成后把结果写入 `security-reports/findings/`。禁止递归启动 `pi`。
 
 ## 整体流程
 
@@ -48,7 +50,7 @@ Orchestrator 必须接收以下输入：
 - `redline-full`：全部已定义 13 维（`elf`、`url`、`secret`、`comment`、`fileleak`、`permission`、`crypto`、`network`、`component-info`、`dependency`、`secure-coding`、`integrity`、`content-compliance`）
 - `redline-binary`：`elf`、`fileleak`、`permission`、`dependency`
 
-未提供 `scan_profile` 时默认使用 `redline-full`。任何不在合法列表中的 `scan_profile` 都必须立即 `FAIL`，输出错误并停止后续 Phase。
+未提供 `scan_profile` 时默认使用 `redline-full`。任何不在合法列表中的 `scan_profile` 都必须立即 `FAIL`，按参数错误处理（退出码 2），停止后续 Phase，不重试。
 
 ## 终端摘要格式
 
@@ -60,7 +62,7 @@ Orchestrator 必须接收以下输入：
 
 | 状态 | 含义 | 降级规则 |
 |------|------|----------|
-| `available` | 工具可执行，输出可按声明 parser 消费 | 正常使用，不得记为 degraded |
+| `available` | 工具可执行，指定解析器能读取输出 | 正常使用，不得记为 degraded |
 | `missing` | 命令不存在或执行返回 command not found | 可形成 `confirmed_unavailable` |
 | `broken` | 工具存在但解释器、共享库、权限或运行依赖缺失 | 可形成 `confirmed_unavailable` |
 | `invocation_error` | 参数错误、usage error、调用方式不兼容 | blocked/unverified，不得降级 |
@@ -76,18 +78,18 @@ Phase -1、Phase -0 和 Phase 0 必须顺序执行，前一 Phase 完成后才�
 
 ### Phase -0：输入物化（Package Materialization）
 
-Phase -1 完成后、Recon 之前必须执行输入物化。Orchestrator 必须调用 `python3 "$SKILL_ROOT/scripts/package_materializer.py" --target "$TARGET_ROOT" --report-dir "$REPORT_ROOT" --output-json "$REPORT_ROOT/materialization.json"`，生成稳定命名的 materialization JSON 文件；Phase 0 只能消费该 JSON 中的 `source_roots`、`binary_roots` 和 `materialization` 状态，不得直接把 SRPM 外层解包目录当成源码树。终端只保留一行物化状态摘要。
+Phase -1 完成后、Recon 之前必须执行输入物化。Orchestrator 按以下条件调用 `python3 "$SKILL_ROOT/scripts/package_materializer.py" --target "$TARGET_ROOT" --report-dir "$REPORT_ROOT" --output-json "$REPORT_ROOT/materialization.json"`，生成稳定命名的 materialization JSON 文件。以上命令只列基础参数，SRPM 还需满足下述授权与隔离要求。Phase 0 只读取该 JSON 中的 `source_roots`、`binary_roots` 和 `materialization` 状态，不得直接把 SRPM 外层解包目录当成源码树。终端只保留一行物化状态摘要。
 
-所有物化子进程强制超时：`rpm2cpio=120s`、`cpio=300s`、`rpmbuild=1800s`、`dnf=600s`。超时返回可审计退出码，不得抛出 traceback；materialization `command_log` 必须记录 `exit_code`、`timed_out`、`duration_seconds` 和截断后的 `stderr_summary`。调用 materializer 的 Pi bash 工具超时必须高于当前子进程上限。
+物化子进程必须设超时，`rpm2cpio=120s`、`cpio=300s`、`rpmbuild=1800s`。旧版 `dnf=600s` 只供宿主单独准备环境时参考，扫描进程不运行 `dnf`。超时返回可审计退出码，不得抛出 traceback。物化的 `command_log` 记录 `exit_code`、`timed_out`、`duration_seconds` 和截断脱敏后的 `stderr_summary`。宿主命令超时须高于当前子进程上限。
 
 输入处理规则：
 
-- `.src.rpm` / `.srpm`：先用 `rpm2cpio` + `cpio` 解出 `.spec`、`Source*`、`Patch*`；在隔离 `_topdir` 中执行 `rpmbuild -bp --nodeps`，只复现 `%prep`，产出 patch 后源码根目录。
+- `.src.rpm` / `.srpm`：用 `rpm2cpio` + `cpio` 解出 `.spec`、`Source*`、`Patch*`。`%prep` 会执行包内脚本。只有用户明确授权（`--allow-prep`），且宿主确认输入只读、网络断开、进程在非特权环境中隔离运行（`--isolated-prep`），才可在独立 `_topdir` 执行 `rpmbuild -bp --nodeps` 生成应用补丁后的源码。参数只记录授权和宿主声明，不能建立隔离。缺一项或以 root 运行时阻断该步（5）。
 - binary `.rpm`：展开到 `materialized/binary-root/`，ELF、权限、敏感文件、依赖线索从该 binary root 进入扫描。
 - 包含 RPM/SRPM 的目录：递归识别所有 `*.rpm`，分别按 SRPM 和 binary RPM 处理。
 - 普通目录：标记为 `source_tree` / `raw_directory`，不执行 SRPM 物化，但最终报告必须说明未验证 RPM patch 语义。
 
-SRPM `%prep` 失败时，先解析失败原因。若疑似构建依赖缺失，Orchestrator 可以在用户明确授权后执行 `dnf builddep <spec>` 并重试 `%prep`；该动作会修改系统包环境，若当前用户非 root 或需要 sudo，必须先阻断并要求 root/sudo 授权或 root 密码，不得静默安装依赖。未获授权时不得执行 `dnf builddep`。
+`%prep` 失败时保留原因。疑似构建依赖缺失时，`dnf builddep <spec>` 需另行授权，由宿主在扫描进程外准备依赖。涉及 root/sudo 授权的操作由宿主处理，禁止向 Agent 提供密码。兼容参数 `--allow-builddep` 不会在扫描进程中安装软件，也不能替代 `%prep` 授权。环境变更后重新校验输入和隔离条件。
 
 materialization JSON 必须包含：
 
@@ -107,28 +109,44 @@ materialization JSON 必须包含：
 }
 ```
 
-Phase 0 的 `target` 必须改为物化后的源码根和二进制根集合；`source_shards` 只能来自 `origin=source_prepped` 或 `origin=raw_directory` 的源码文件。SRPM 外层 `Source*.tar.*`、`Patch*` 和 `.spec` 只能作为物化证据，不得计入已扫描源码。Recon 完成后必须依次调用 `$SKILL_ROOT/scripts/normalize_shards.py`、`$SKILL_ROOT/scripts/validate_shards.py` 和 `$SKILL_ROOT/scripts/summarize_scan_plan.py`；摘要器的 `--input` 固定为 Recon 生成的 `$REPORT_ROOT/recon/scan-plan.normalized.json`，不得传入 Phase -0 的 materialization JSON，也不得使用不存在的 `--materialization` 参数。单片超过 50 由 normalizer 确定性拆分，总片数超过 16 按 validation 的 `execution_batches` 串行调度；Pi 只读取紧凑的 `scan-plan.summary.json` 与 shard validation，不读取完整路径列表。
+Phase 0 的 `target` 必须改为物化后的源码根和二进制根集合。`source_shards` 只能来自 `origin=source_prepped` 或 `origin=raw_directory` 的源码文件。SRPM 外层 `Source*.tar.*`、`Patch*` 和 `.spec` 只能作为物化证据，不得计入已扫描源码。
 
-每个 Phase 的下游调用前必须执行 artifact gate：验证上游状态为允许继续、路径来自上游 JSON 的 artifact/file-list 引用、文件存在可读、JSON 可解析且 schema 正确。缺失产物时停止当前 Phase并记录 `expected_artifact`、`producer_phase`、`producer_status` 和 `reason`，禁止通过猜文件名重试。`references/tool-cli-contracts.json` 已登记全部运行期 CLI，参数从该文件取得并以 argv 数组执行，不得由自然语言猜测；code 2 只表示 `cli_contract_error`，3=warn/degraded、4=failed、5=blocked、6=critical，不得随机换参数重试。所有 Scan Plan 清单先经 `resolve_artifact.py` 解析，禁止进程替换和固定文件名。Phase 1 的 `safe_grep.py --files-file` 必须来自 `file_lists.<class>.path` 或 `source_shards[*].file_list`，禁止猜测 `manifest-files.txt`，禁止在清单缺失时静默递归整个物化目录。
+普通目录须满足 `input_kind=source_tree` 和 `status=ready`，唯一的源码根与目标一致（`origin=raw_directory`）。运行 `python3 "$SKILL_ROOT/scripts/directory_inventory.py" --target "$TARGET_ROOT" --report-root "$REPORT_ROOT" --materialization "$REPORT_ROOT/materialization.json" --profile "$SCAN_PROFILE"`，共享文件清单和权限数据。RPM/SRPM 按物化结果处理，不用这个入口。
+
+Recon 完成后必须依次调用 `$SKILL_ROOT/scripts/normalize_shards.py`、`$SKILL_ROOT/scripts/validate_shards.py` 和 `$SKILL_ROOT/scripts/summarize_scan_plan.py`；摘要器的 `--input` 固定为 Recon 生成的 `$REPORT_ROOT/recon/scan-plan.normalized.json`，不得传入 Phase -0 的 materialization JSON，也不得使用不存在的 `--materialization` 参数。单片超过 50 由 normalizer 确定性拆分，总片数超过 16 按 validation 的 `execution_batches` 串行调度；Pi 只读取紧凑的 `scan-plan.summary.json` 与 shard validation，不读取完整路径列表。
+
+进入下一步前，确认上一步的状态允许继续。按上游 JSON 的 artifact/file-list 引用定位文件，核对可读性、JSON 格式和字段约束。缺失产物时停止当前 Phase 并记录 `expected_artifact`、`producer_phase`、`producer_status` 和 `reason`，禁止通过猜文件名重试。`references/tool-cli-contracts.json` 已登记全部运行期 CLI，参数从该文件取得并以 argv 数组执行，不得由自然语言猜测。所有 Scan Plan 清单先经 `resolve_artifact.py` 解析，禁止进程替换和固定文件名。Phase 1 的 `safe_grep.py --files-file` 必须来自 `file_lists.<class>.path` 或 `source_shards[*].file_list`，禁止猜测 `manifest-files.txt`，禁止在清单缺失时静默递归整个物化目录。
+
+退出码描述执行情况。0 表示步骤成功，2 表示参数错误（`cli_contract_error`），3 表示警告或降级，4 表示处理或数据核验失败，5 表示权限、依赖或输入不足。6 表示严重异常，优先处理只读完整性异常。各工具自己的上下文或渲染风险码按其文档解释。未执行的步骤不记退出码。扫描结论见 Phase 3。
 
 ### Phase 1：注册表加载与拓扑调度
 
-Phase 1 通过目录发现调度，不枚举固定 scanner 路径。禁止对 `$SKILL_ROOT/scanners/registry/` 目录执行 `read` 或 `cat *`；Orchestrator 必须先校验 `scan_profile`，再调用 `$SKILL_ROOT/scripts/resolve_scanners.py --skill-root "$SKILL_ROOT" --profile "$SCAN_PROFILE" --output "$REPORT_ROOT/scanner-registry-plan.json"`，由该 CLI 使用 registry API 加载生产布局：调用 `discover_scanners(Path(SKILL_ROOT) / "scanners")` 发现 scanner 元数据和 prompt；取得 profile 允许维度集合；计算 `selected_scanners = discovered_scanners ∩ profile_dimensions`；调用 `selected_with_dependency_closure(discovered_scanners, selected_scanners)` 自动补齐 `meta.consumes` 的依赖闭包；对补齐后的 scanner 集合调用 `topological_order(...)` 生成依赖优先的执行顺序，并确认不存在循环依赖；随后初始化 `ScanContext()` 作为本次扫描中 scanner findings 的唯一交换上下文。若某个依赖维度因 profile、输入条件或工具不可用未执行，下游 scanner 必须记录 degraded context（包含依赖维度、原因和 fallback），但不阻断主维度扫描。
+Phase 1 通过目录发现调度，不枚举固定 scanner 路径。禁止对 `$SKILL_ROOT/scanners/registry/` 目录执行 `read` 或 `cat *`。先校验 `scan_profile`，再调用 `$SKILL_ROOT/scripts/resolve_scanners.py --skill-root "$SKILL_ROOT" --profile "$SCAN_PROFILE" --output "$REPORT_ROOT/scanner-registry-plan.json"`。
+
+1. 注册表通过 `discover_scanners(Path(SKILL_ROOT) / "scanners")` 读取元数据和提示词。按 `selected_scanners = discovered_scanners ∩ profile_dimensions` 确定检查范围。
+2. `selected_with_dependency_closure(discovered_scanners, selected_scanners)` 补齐 `meta.consumes` 的依赖。通过 `topological_order(...)` 检查循环依赖，按依赖顺序调度，不扩大 profile 的检查范围。
+3. 初始化 `ScanContext()`，本次扫描各维度仅通过它交换 findings。上游因 profile、输入条件或工具限制未执行时，下游记录依赖维度、原因和替代方案。仍能执行的主维度检查继续执行。
 
 调度状态必须区分：
 
 - `scheduled_dimensions`：被 registry 发现且被 profile 选中的维度。
 - `skipped_by_profile`：被 registry 发现但不在当前 profile 中的维度，不计入失败。
 - `missing_profile_dimensions`：profile 声明但 registry 未发现的维度，记录为本次 profile 覆盖缺口；若该缺口影响 profile 的必检目标，Phase 1 审计应给出 `WARN` 或 `FAIL`。
-- `skipped_by_condition`：profile 选中且 registry 可发现，但因输入类型不适用而跳过的维度，必须记录具体条件和降级 finding。
+- `skipped_by_condition`：profile 选中且 registry 可发现，但因输入类型不适用而跳过的维度，记录具体条件和依据，不因跳过而创建问题。
 
-### Phase 1.5：启动各 scanner session
+### Phase 1.5：启动维度检查
 
-Orchestrator 按 `selected_scanners` 的拓扑顺序启动 scanner。有 session 能力时每个 scanner 运行在独立 LLM session；Pi 无该能力时以同样加载白名单在当前 session 中串行形成逻辑 session。每次只读取自身目录下的 `meta.yaml`、`scanner.md` 和声明的 references，并注入 `references/finding-schema.md`；完成后立即落盘 checkpoint，再加载下一维。ELF probe 固定使用 `--batch-size 20 --checkpoint --resume`，每个 batch 原子保存，恢复时不得重复探测已有文件。对每个 `meta.consumes` 条目，调用 `context.consume(dim, severity_filter, token_budget, compact=True)` 取得上游 findings 的紧凑注入数据；这些 consumed finding JSON 必须作为 user message 中的数据块附加给下游 scanner，不能写入 system prompt。原始 findings 仍由 `ScanContext` 保留给 Phase 2 Verdict 和 Phase 3 Reporter。按 `meta.references` 加载 reference 文件并纳入该 session 的用户上下文；scanner 输出后解析 finding JSON，并调用 `context.publish(scanner_id, findings)` 发布本维度结果。
+按 `selected_scanners` 的依赖顺序分派子会话。宿主不支持子会话时，在当前会话依次处理，每次只加载一个维度。
+
+1. 读取该维度的 `meta.yaml`、`scanner.md` 和 `references/finding-schema.md`。按 `meta.references` 加载获准的资料，标为 `scope=tool` 的文件只供本地脚本读取。
+2. 对每个 `meta.consumes` 条目，调用 `context.consume(dim, severity_filter, token_budget, compact=True)`。将上游摘要作为用户消息里的 JSON 数据传入，禁止写入系统提示词。
+3. 解析检查记录，调用 `context.publish(scanner_id, findings)` 发布本维度结果并保存断点。`ScanContext` 保留原始记录，供 Phase 2 裁决和 Phase 3 报告使用。
+
+ELF 检查使用 `--batch-size 20 --checkpoint --resume` 并传入 `--profile "$SCAN_PROFILE"`。使用外部配置时同时传入 `--config` 和文件路径。每个 batch 原子保存，按 `references/abort-recovery.md` 校验断点指纹，仅复用匹配的有效结果。
 
 ### Phase 2：裁决输入
 
-Phase 2 必须调用 `context.all_findings()` 从 `ScanContext` 收集所有已发布维度的 findings，再进入现有 verdict flow。裁决阶段继续负责跨维度去重、补充 `confidence` 与 `verdict_reasoning`、执行 A2 审计，并保持后续报告流程不变。
+调用 `context.all_findings()` 收集已发布的记录。按 `references/verdict-rules.md` 跨维度去重，补充 `confidence` 和 `verdict_reasoning` 后执行 A2 审计。
 
 ### 条件跳过
 
@@ -140,9 +158,9 @@ Phase 2 必须调用 `context.all_findings()` 从 `ScanContext` 收集所有已�
 | `source_shards` 为空 | `url`, `secret`, `comment`, `crypto`, `network`, `component-info`, `secure-coding`, `content-compliance` | 跳过源码侧能力；若因 SRPM `%prep` 未完成导致无 prepped source root，覆盖状态必须为 degraded/blocked，不得写成 covered/no finding。若维度还有 config/manifest 输入，可仅降级相关检查项。 |
 | `config_files` 为空 | `secret`, `url`, `crypto`, `network`, `component-info`, `dependency`, `integrity`, `content-compliance` | 跳过配置/声明扫描能力，记录降级原因。 |
 | `docker_files` 为空 | `component-info` | root 启动信号降级为单源 INFERRED。 |
-| `dependency_files` 为空 | `dependency` 主责；`crypto`, `network` 受影响 | Dependency Scanner 产出 `MISSING_LOCK_FILE` WARN finding；Crypto/Network 不重复产出该 finding，仅跳过依赖版本增强能力。 |
+| `dependency_files` 为空 | `dependency` 主责，`crypto`, `network` 受影响 | Dependency Scanner 产出 `MISSING_LOCK_FILE` WARN finding。Crypto/Network 不重复产出该 finding，仅跳过依赖版本增强能力。 |
 | 无 C/C++ 源码 | `secure-coding` | 记录条件跳过；若存在其他源码语言，可仅执行通用注释/脚本 pattern。 |
-| 非 RPM/DEB 且无构建/安装脚本 | `integrity` | 记录 `needs_human` / `unverified` 降级项，不硬判 FAIL。 |
+| 非 RPM/DEB 且无构建/安装脚本 | `integrity` | 记录 `needs_human` / `unverified` 降级项，不得直接判为 FAIL。 |
 | 无 UI、资源、文档文件 | `content-compliance` | 记录条件跳过；报告覆盖矩阵标为“无适用输入”。 |
 | 对应依赖不可用且无降级方案（或用户已拒绝降级） | 任意维度 | 跳过该维度，记录 `degraded_dimensions`。 |
 
@@ -156,7 +174,7 @@ python3 "$SKILL_ROOT/scripts/measure_context.py" \
   --output "$REPORT_ROOT/audit/context-phase-1.json"
 ```
 
-`risk=low` 正常继续；`medium/high` 改用 compact 摘要和文件化 batch；`risk=critical` 禁止继续向模型注入数据，先写 partial checkpoint 并停止当前 Phase。终端只保留一行风险状态。
+`risk=low` 时继续执行。`medium/high` 时改用 compact 摘要，分批数据写入文件。`risk=critical` 时禁止继续向模型注入数据，先写 partial checkpoint，再停止当前 Phase。终端只保留一行风险状态。
 
 ## 审计检查点
 
@@ -167,6 +185,8 @@ PASS -> 进入下一 Phase
 WARN -> 记录警告，继续执行，并在最终报告中标注
 FAIL -> 进入修复循环（最多 2 次自动修复）-> 仍失败则降级
 ```
+
+仅临时 I/O 错误或超时允许对幂等操作自动重试。下文所有重试均受此限制。校验失败保留诊断，禁止原样重试或把不完整结果标记为完成。
 
 ### A-0（输入物化审计）
 
@@ -180,7 +200,7 @@ FAIL -> 进入修复循环（最多 2 次自动修复）-> 仍失败则降级
 ### A0（Recon 审计）
 
 - 覆盖率 >= 90%：PASS。
-- 覆盖率 80-90%：WARN。
+- 80% ≤ 覆盖率 < 90%：WARN。
 - 覆盖率 < 80%：FAIL。
 - 分片超限：FAIL。
 
@@ -196,13 +216,13 @@ FAIL -> 进入修复循环（最多 2 次自动修复）-> 仍失败则降级
 - 所有入选 Scanner 完成且输出符合 schema：PASS。
 - `missing_profile_dimensions` 为空或仅影响非必检能力：PASS/WARN，需在最终报告标注。
 - `missing_profile_dimensions` 影响当前 profile 必检目标：FAIL。
-- 1 个 Scanner 失败：WARN，重试失败项（最多 2 次）。
-- 2-3 个 Scanner 失败：部分降级，继续其他维度。
-- 失败维度数超过当前 profile 可调度维度数的 30%：FAIL，Phase 级降级，收集已完成结果。
+- 1 个 Scanner 失败：WARN，仅对可重试的失败项重试（最多 2 次）。
+- 2–3 个 Scanner 失败且未超过 30% 阈值：部分降级，继续其他维度。
+- 失败维度数超过当前 profile 可调度维度数的 30%：优先判 FAIL，Phase 级降级，收集已完成结果。
 
 ### A1b（Redline 维度执行/Skip 审计）
 
-- profile 声明维度均处于 `scheduled_dimensions`、`skipped_by_profile`、`skipped_by_condition`、`missing_profile_dimensions` 或 `degraded_dimensions` 之一：PASS。
+- 逐项核对 13 个维度的调度和覆盖。当前 profile 范围外记 `skipped_by_profile`。范围内记录 `scheduled_dimensions` 或 `missing_profile_dimensions`，再核对各项执行依据、`skipped_by_condition` 或 `degraded_dimensions` 的原因。全部有据可查才通过本项审计，调度成功不代表检查通过。
 - 任一 profile 维度没有执行结果且没有 skip/degraded 原因：WARN；若影响必检目标则 FAIL。
 - `degraded_dimensions` 必须包含 `dimension`、`reason`、`fallback`、`audit_log_ref`，并且必须包含 `unavailable_proof` 或 `user_approval_ref`；缺少 `confirmed_unavailable` proof 或 `user_approved_degraded` 审计引用时不得标记 degraded。
 
@@ -246,20 +266,20 @@ Integrity 专项检查：
 
 ### A2b（Redline 去重与追溯审计）
 
-- 每条 `FAIL` / `WARN` finding 应包含 `redline_clause` 或可追溯的 `rl_ids`；缺少少量字段为 WARN，大面积缺失为 FAIL。
+- 每条 `FAIL` / `WARN` finding 的 `redline_clause` 和 `rl_ids` 必须与本维度条款一致。无红线映射时显式使用 `null` 和 `[]`。重复 ID、非法条款或错误绑定属于数据校验失败（4），保留脱敏诊断，禁止发布完成标记。
 - 跨维度去重与优先级以 `references/verdict-rules.md` 为准（本文件不重复展开）。
 
 ### A3（Report 审计）
 
 - 所有字段完整、数据一致、质量达标：PASS。
 - 部分字段需补充：WARN，标记后输出。
-- 缺失 finding 或 schema 校验失败：FAIL，重新生成。
+- 缺失 finding 或 schema 校验失败：FAIL，保留诊断，修正输入后重新生成。
 
 ### A4（渲染审计）
 
-- 完成后必须先调用 `scripts/build_report_values.py` 生成完整 JSON values，再调用 `scripts/render_template.py` 渲染所有模板（仅依赖 `[[UPPER_SNAKE_CASE]]` 占位符），并调用 `scripts/audit_render.py` 扫描残留。详细说明见 `references/render-audit.md`。
+- Phase 3 必须经 `scripts/report_pipeline.py` 批量调用 `scripts/build_report_values.py`、`scripts/render_template.py` 和 `scripts/audit_render.py` 的内部函数。共享输入每批读取一次，按顺序准备模板数据、渲染 `[[UPPER_SNAKE_CASE]]` 占位符并核查残留。单工具接口供排查使用。详见 `references/render-audit.md`。
 - 渲染输出中残留任何 `[[NAME]]` 占位符：必填缺失记 FAIL，可选 / 未知缺失记 WARN。必要信息全部写入 `*.missing.json` sidecar。
-- 与 A3 合并判定：A3 PASS + A4 warn 仍可发布为 `PASS + 渲染备注`；A3 PASS + A4 fail 需重渲（最多 2 次），仍失败则报告记为 `degraded`。
+- A3 与 A4 只判断报告能否发布。单工具 A4 warn 保留渲染备注。批量发布要求 A4 为 `pass`，否则先修正输入或模板。核对 A3c 清单和本批次完成标记后才可宣告产物齐全。检查范围、业务结论与发布状态见 `orchestration/reporter.md`。
 
 ### A3b（Redline 40 条覆盖矩阵审计）
 
@@ -274,10 +294,10 @@ Integrity 专项检查：
 - scanner session 上下文只包含自身规则、分配文件列表、scope 为 `shared/local` 的 `meta.references`、finding-schema、compact consumed findings；scope=`tool` 的 reference 只能由本地脚本读取，禁止注入模型。
 - 禁止使用 `python3 <<'PYEOF'` 等 heredoc 临时实现多维 findings 转换、grep evidence 解析、补齐缺失维度或覆盖既有 findings。`safe_grep_result` 必须按 `schema_version` 由 `scripts/summarize_grep_evidence.py` 消费，样本文本字段为 `samples[].match`；关键词命中只形成待复核 candidate，不得直接宣称后门/恶意代码 finding。转换逻辑必须进入版本化脚本并通过 `py_compile`、lint、单元测试和 finding schema 校验。
 - findings 缺失、工具失败或输入不足时只能记录 `blocked/degraded/skipped/unverified` 覆盖状态；不得创建 `file=N/A`、无工具证据的默认 PASS，也不得用“匹配数量”声称全部样本已经安全评估。
-- 单维 finding 输出上限 200；超限按 `references/scanner-output-limits.md` 聚合，保留原始 evidence 文件并在 audit_log 记录 `original_count`、`emitted_count`、`truncated_count` 和策略。
+- 单次传给模型的单维 finding 上限 200。超限按 `references/scanner-output-limits.md` 聚合，保留原始 evidence 文件并在 audit_log 记录 `original_count`、`emitted_count`、`truncated_count` 和策略。
 - 单个分片不超过 50 个文件。
 - 每个维度最多 8 个并发 agent，总 agent 上限 16。
-- 每个 agent 最多重试 2 次，退避时间为 0s、5s、15s。
+- 首次执行不等待。幂等操作遇到临时 I/O 错误或超时，最多重试 2 次，依次等待 5s、15s。记录原因与实际次数，避免调用方和工具重复重试。
 - 不得向终端或用户回显已读 reference/scanner 全文。
 
 ## 错误传播
@@ -287,7 +307,7 @@ Integrity 专项检查：
  (跳过)    (重试)       (降级)      (部分输出)
 ```
 
-错误不跨级传播。文件错误不导致 Agent 失败，除非所有文件都失败。Agent 失败不导致 Phase 失败，除非超过当前 profile 维度数的 30%。
+文件错误影响相应文件的覆盖，全部文件失败才按 Agent 失败处理。维度失败率按 A1 判定，必要步骤阻断、权限不足和完整性异常不得按普通文件错误处理。
 
 ## Phase 级降级策略
 
@@ -297,8 +317,8 @@ Integrity 专项检查：
 | Phase -0 | SRPM/RPM 物化失败时继续输出输入完整性和错误报告；源码侧 scanner 标记 degraded，`overall_redline_assurance=blocked` |
 | Phase 0 | 终止扫描，输出错误报告和路径检查建议 |
 | Phase 1 | 收集已完成结果，跳过失败维度，输出部分报告 |
-| Phase 2 | 跳过验证，所有 findings 标记为 `unverified` |
-| Phase 3 | 将原始 JSON findings 和降级原因写入 `security-reports/`，终端仅输出降级状态和报告目录 |
+| Phase 2 | 保留已有有效裁决，未验证的记录标为 `unverified` 并说明原因 |
+| Phase 3 | 在 `security-reports/` 保留脱敏诊断和已确认的结果，不发布完成标记。终端仅输出降级状态和报告目录 |
 
 ## 重试约束
 
@@ -320,9 +340,9 @@ partial_degradation_threshold: 2
 
 | 工具/输入 | 不可用/异常 | 降级路径 | 最终状态 |
 |----------|------------|---------|----------|
-| OSV / grype / trivy | 不可达或缺失 | 使用 manifest/SBOM 静态证据与内置风险提示 | WARN + `audit_log` |
+| OSV / grype / trivy | 工具或离线数据缺失，禁止联网补取 | 使用 manifest/SBOM 静态证据与内置风险提示 | WARN + `audit_log` |
 | ClamAV | 缺失 | `fileleak` 对病毒/木马项降级为人工项 | WARN |
-| `communication_matrix_path` | 不存在或格式错误 | 仅输出 `port_inventory`，不硬判通信矩阵一致性 | WARN |
+| `communication_matrix_path` | 不存在或格式错误 | 仅输出 `port_inventory`，暂不判定通信矩阵是否一致 | WARN |
 | semgrep / SAST 工具 | 缺失 | `secure-coding` 仅执行 grep/pattern 规则 | degraded |
 | rpm / debsigs / cosign | 缺失 | `integrity` 标记 `needs_human` / `unverified` | WARN |
 | redline mapping/spec 不一致 | 40 条覆盖校验失败 | 停止报告生成，要求重新导出/修正 mapping | FAIL |
@@ -330,7 +350,6 @@ partial_degradation_threshold: 2
 
 ## 关键原则
 
-1. 永不丢失已完成工作。
-2. 部分结果优于无结果。
-3. 透明失败，所有失败和降级都必须进入最终报告。
-4. 所有报告、detail、suggestion、verdict_reasoning 使用简体中文。
+1. 保留已完成部分的结果和证据，单列未检查的范围。
+2. 报告记录每次失败或降级的原因和影响。无法生成报告时保留脱敏诊断。
+3. 报告及 `detail`、`suggestion`、`verdict_reasoning` 均使用简体中文。

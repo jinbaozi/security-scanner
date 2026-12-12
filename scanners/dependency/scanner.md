@@ -4,7 +4,7 @@
 
 ## 有界工具输出（强制）
 
-模式搜索必须调用 `$SKILL_ROOT/scripts/safe_grep.py` 并读取其 JSON；下文裸 `grep` 仅表示检测规则，禁止直接执行。默认最多保留 200 条样本、32 KiB JSON，完整计数保留在文件中且终端只输出一行。单维 finding 上限 200；超限按严重度和 file/check_item 聚合，audit_log 必须记录 `truncated_count`，原始命中写 evidence 文件且不得回显。
+模式搜索必须调用 `$SKILL_ROOT/scripts/safe_grep.py` 并读取其 JSON；下文裸 `grep` 仅表示检测规则，禁止直接执行。默认最多保留 200 条样本、32 KiB JSON，完整计数保留在文件中且终端只输出一行。单次传给模型的单维 finding 上限 200。超限按严重度和 file/check_item 聚合，audit_log 必须记录 `truncated_count`。原始命中写 evidence 文件且不得回显。对外资料须脱敏，聚合不删已保存的正式记录。
 
 ## 角色
 
@@ -121,7 +121,7 @@ grep -rnE "(bomFormat|SPDXID|packages)" {sbom_files}
 
 ### Step 4: 已知漏洞查询（可选）
 
-若 OSV/grype/trivy 等外部工具或 API 可用，可对 `artifacts.sbom` 逐项查询漏洞：
+仅用已有离线数据或 OSV/grype/trivy 的本地结果核对 `artifacts.sbom`，记录数据版本。扫描过程禁止联网、上传清单或自动更新数据库。按以下规则记录结果：
 
 - CVSS >= 9.0：`severity=critical`、`status=FAIL`
 - CVSS >= 7.0：`severity=high`、`status=FAIL`
@@ -172,7 +172,7 @@ grep -rnE "(end[-_ ]?of[-_ ]?life|EOL|unsupported|deprecated)" {dependency_files
 | profile 包含 `dependency` 但 `dependency_files` 为空 | 不启动其他维度重复报缺 lock；本维度输出单条 `MISSING_LOCK_FILE` WARN | `check_item=missing_lock_file`，`redline_clause=2.1.2` |
 | manifest 存在但 lock 缺失 | 继续从 manifest 生成低置信 SBOM | `MISSING_LOCK_FILE` WARN + `artifacts.sbom.confidence=low` |
 | SBOM 存在但格式不完整 | 保留可解析字段，缺失字段写入 audit_log | `WARN`，`verdict=needs_human` |
-| OSV/grype/trivy 均不可用 | 跳过在线漏洞查询，使用本地 evidence 和版本风险提示 | `degraded_dimensions.dependency` |
+| OSV/grype/trivy 均不可用 | 使用本地 evidence 和版本风险提示，列明离线数据缺口 | `degraded_dimensions.dependency` |
 | CVSS 缺失 | 不硬判高危，按公开漏洞证据输出 medium WARN | `known_vulnerability` + `needs_human` |
 | vendored 库无法确定版本 | 输出 vendored 风险提示，不推断 CVE | `vendored_library` + `needs_human` |
 | allowlist 命中且含到期/审批依据 | 从正式问题清单移除，保留审计记录 | `verdict=rejected` |

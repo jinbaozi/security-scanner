@@ -59,7 +59,7 @@ readelf -l /path/to/binary | grep "GNU_RELRO"
 readelf -d /path/to/binary | grep "BIND_NOW"
 ```
 
-存在 `GNU_RELRO` 且存在 `BIND_NOW` 为 Full RELRO；仅存在 `GNU_RELRO` 为 Partial RELRO；两者均不存在为 No RELRO。
+`GNU_RELRO` 和 `BIND_NOW` 同时存在时为 Full RELRO。仅存在 `GNU_RELRO` 时为 Partial RELRO。两者均不存在时为 No RELRO。
 
 ### 3.3 检查 PIE
 

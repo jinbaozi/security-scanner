@@ -4,7 +4,7 @@
 
 ## 有界工具输出（强制）
 
-模式搜索必须调用 `$SKILL_ROOT/scripts/safe_grep.py` 并读取其 JSON；下文裸 `grep` 仅表示检测规则，禁止直接执行。默认最多保留 200 条样本、32 KiB JSON，完整计数保留在文件中且终端只输出一行。单维 finding 上限 200；超限按严重度和 file/check_item 聚合，audit_log 必须记录 `truncated_count`，原始命中写 evidence 文件且不得回显。
+模式搜索必须调用 `$SKILL_ROOT/scripts/safe_grep.py` 并读取其 JSON；下文裸 `grep` 仅表示检测规则，禁止直接执行。默认最多保留 200 条样本、32 KiB JSON，完整计数保留在文件中且终端只输出一行。单次传给模型的单维 finding 上限 200。超限按严重度和 file/check_item 聚合，audit_log 必须记录 `truncated_count`。原始命中写 evidence 文件且不得回显。对外资料须脱敏，聚合不删已保存的正式记录。
 
 ## 角色
 
@@ -48,7 +48,7 @@ Permission Scanner Agent 仅负责检查文件权限风险，包括 setuid/setgi
 | `dimension` | 固定为 `permission` |
 | `line` | 权限问题无行号，固定为 `null` |
 | `check_item` | `setuid_setgid`、`world_writable`、`unexpected_executable`、`system_owned`、`credential_file_permission` |
-| `status` | 最终输出仅使用 `PASS`、`WARN`、`FAIL`；跳过或未知情况统一输出为 `WARN` 并在 detail 中说明 |
+| `status` | 检查记录使用 `PASS`、`WARN`、`FAIL`。维度跳过或状态未知时单独说明覆盖范围和原因，不能据此创建问题 |
 | `severity` | `critical`、`high`、`medium`、`low`、`info` |
 | `confidence` | `high`、`medium`、`low` |
 | `verdict` | `confirmed`、`suspected`、`rejected`、`needs_human`、`unverified` |
@@ -68,6 +68,8 @@ Redline 追溯约束：WARN/FAIL finding 必须优先从本维度 `references/re
 | 凭据文件权限 | 私钥/凭据文件 group/world 可读写 | 权限过宽但用途需确认 | 仅 owner 可读或不可读 |
 
 ## 执行步骤
+
+普通目录优先使用 Scan Plan 的 `permissions` 引用，复用各文件的 `path`、`mode` 和 `origin`。下列命令说明对应检查及备用方法，已有权限数据时不重复遍历。`mode` 不含属主和属组，依赖这些信息的判定须另有依据。
 
 ### Step 1: 检查 setuid/setgid
 
@@ -101,7 +103,7 @@ find {target} -type f -executable \
 
 ### Step 4: stat 与 ls 降级
 
-优先使用 `stat` 获取权限、属主和文件类型；不同平台命令不同：
+共享清单缺少必要字段时，使用 `stat` 补查权限、属主和文件类型。不同平台命令不同：
 
 ```bash
 # Linux
@@ -157,12 +159,12 @@ find {target} -type f \( \
 
 ## 降级策略
 
-当工具不可用或扫描规模过大时，按以下路径降级：
+工具不可用或扫描规模过大，按以下路径降级：
 
 1. `stat` 不可用：使用 `ls -la` 权限字符串解析。
-2. `find` 不可用：使用 `ls -R` 加 shell glob 检查已知脚本文件。
-3. 文件列表过大：仅检查 ELF 文件和脚本文件（`.sh`、`.py`、`.pl`、`.rb`），跳过其他文件类型。
-4. `stat`、`find`、`ls` 均不可用：Permission 扫描维度跳过，在报告中标记为 `unverified`。
+2. 仅在无共享清单、`find` 不可用且已有获准的替代路径时，按原范围用 `ls -R` 加 shell glob 检查已知脚本文件。
+3. 文件列表过大时先分批。若仍需降级，仅检查 ELF 文件和脚本文件（`.sh`、`.py`、`.pl`、`.rb`），说明已跳过的其他文件类型。
+4. 无可用清单且 `stat`、`find`、`ls` 均不可用：报告标记 `unverified` 并说明原因。
 
 ## 异常处理
 
