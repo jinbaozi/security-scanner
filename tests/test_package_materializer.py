@@ -127,7 +127,9 @@ def test_srpm_materialization_runs_prep_in_isolated_topdir(tmp_path):
     srpm.touch()
     runner = FakeRunner()
 
-    result = PackageMaterializer(runner=runner).materialize(srpm, tmp_path / "out")
+    result = PackageMaterializer(runner=runner, effective_uid=lambda: 1000).materialize(
+        srpm, tmp_path / "out", allow_prep=True, isolated_prep=True,
+    )
 
     commands = [command for command, _ in runner.commands]
     rpmbuild = next(command for command in commands if command[0] == "rpmbuild")
@@ -166,42 +168,71 @@ def test_failed_srpm_prep_requires_builddep_authorization_without_running_dnf(tm
     srpm.touch()
     runner = FakeRunner(failures={"rpmbuild": 1})
 
-    result = PackageMaterializer(runner=runner).materialize(srpm, tmp_path / "out")
+    result = PackageMaterializer(runner=runner, effective_uid=lambda: 1000).materialize(
+        srpm, tmp_path / "out", allow_prep=True, isolated_prep=True,
+    )
 
     assert result["status"] == "blocked"
     assert result["builddep_attempted"] is False
     assert result["builddep_status"] == "authorization_required"
+    assert not result["applied_patches"]
     assert result["errors"]
     assert not any(command[:2] == ("dnf", "builddep") for command, _ in runner.commands)
 
 
-def test_builddep_success_retries_prep_when_authorized_as_root(tmp_path):
+@pytest.mark.parametrize(
+    "allow_prep,isolated_prep,uid",
+    [(False, False, 1000), (True, False, 1000), (False, True, 1000), (True, True, 0)],
+)
+def test_builddep_cannot_authorize_or_elevate_prep(tmp_path, allow_prep, isolated_prep, uid):
     srpm = tmp_path / "pkg.src.rpm"
     srpm.touch()
-    attempts = {"rpmbuild": 0}
-
-    def runner(command, cwd=None, **kwargs):
-        if command[0] == "cpio" and cwd:
-            cwd_path = Path(cwd)
-            (cwd_path / "pkg.spec").write_text("Name: pkg\nVersion: 1\n", encoding="utf-8")
-        if command[0] == "rpmbuild":
-            attempts["rpmbuild"] += 1
-            if attempts["rpmbuild"] == 1:
-                return CommandResult(command, 1, "", "Failed build dependencies")
-            build_dir = Path(cwd) / "BUILD" / "pkg-1"
-            build_dir.mkdir(parents=True, exist_ok=True)
-        return CommandResult(command, 0, "", "")
-
-    result = PackageMaterializer(runner=runner, effective_uid=lambda: 0).materialize(
-        srpm,
-        tmp_path / "out",
-        allow_builddep=True,
+    runner = FakeRunner()
+    result = PackageMaterializer(runner=runner, effective_uid=lambda: uid).materialize(
+        srpm, tmp_path / "out",
+        allow_builddep=True, allow_prep=allow_prep, isolated_prep=isolated_prep,
     )
 
-    assert result["status"] == "ready"
-    assert result["builddep_attempted"] is True
-    assert result["builddep_status"] == "succeeded"
-    assert attempts["rpmbuild"] == 2
+    assert result["status"] == "blocked"
+    assert result["source_roots"] == result["applied_patches"] == []
+    assert result["builddep_attempted"] is False
+    assert result["errors"] and not runner.commands
+
+
+def test_mixed_directory_keeps_binary_results_when_srpm_prep_not_allowed(tmp_path):
+    source = tmp_path / "in"
+    source.mkdir()
+    (source / "pkg.srpm").touch()
+    (source / "pkg.rpm").touch()
+    runner = FakeRunner()
+    result = PackageMaterializer(runner=runner).materialize(source, tmp_path / "out")
+    assert result["status"] == "blocked"
+    assert result["source_roots"] == []
+    assert len(result["binary_roots"]) == 1
+    assert [cmd[0] for cmd, _ in runner.commands] == ["rpm2cpio", "cpio"]
+
+
+def test_cli_rejects_prep_without_attestation(tmp_path, capsys):
+    package = tmp_path / "example.src.rpm"
+    package.touch()
+    output = tmp_path / "out"
+    assert main([str(package), "--report-dir", str(output), "--allow-prep"]) == 5
+    assert "status=blocked" in capsys.readouterr().out
+    data = json.loads((output / "materialization-example.json").read_text())
+    assert not data["command_log"]
+    assert not data["source_roots"]
+
+
+def test_missing_binary_tool_is_recorded(tmp_path):
+    package = tmp_path / "example.rpm"
+    package.touch()
+
+    def missing(*args, **kwargs):
+        raise FileNotFoundError("unavailable")
+
+    result = PackageMaterializer(runner=missing).materialize(package, tmp_path / "out")
+    assert result["status"] == "blocked"
+    assert result["command_log"][0]["exit_code"] == 127
 
 
 def test_builddep_authorization_does_not_bypass_root_requirement(tmp_path):
@@ -212,7 +243,7 @@ def test_builddep_authorization_does_not_bypass_root_requirement(tmp_path):
     result = PackageMaterializer(runner=runner, effective_uid=lambda: 1000).materialize(
         srpm,
         tmp_path / "out",
-        allow_builddep=True,
+        allow_builddep=True, allow_prep=True, isolated_prep=True,
     )
 
     assert result["status"] == "blocked"
@@ -289,3 +320,36 @@ def test_cli_output_json_blocked_result_does_not_print_full_error_payload(tmp_pa
     assert "errors=1" in stdout_lines[0]
     assert payload["errors"][0] not in stdout_lines[0]
     assert not stdout_lines[0].lstrip().startswith("{")
+
+
+def test_abbreviated_srpm_permission_flags_not_accepted(tmp_path):
+    target = tmp_path / "pkg.src.rpm"
+    target.touch()
+    with pytest.raises(SystemExit) as error:
+        main([str(target), str(tmp_path / "out"), "--allow-pre", "--isolated-pr"])
+    assert error.value.code == 2
+
+
+def test_previous_output_never_becomes_fresh_input(tmp_path):
+    target = tmp_path / "source"
+    output = target / "security-reports/materialized"
+    output.mkdir(parents=True)
+    (output / "stale.src.rpm").touch()
+    result = PackageMaterializer(runner=FakeRunner()).materialize(target, output)
+    assert result["status"] == "ready"
+    assert result["input_kind"] == "source_tree"
+    assert result["command_log"] == []
+
+
+def test_repeated_srpm_run_cannot_reuse_previous_build_tree(tmp_path):
+    target = tmp_path / "pkg.src.rpm"
+    target.touch()
+    builder = PackageMaterializer(runner=FakeRunner(), effective_uid=lambda: 1000)
+    opts = {"isolated_prep": True, "allow_prep": True}
+    before = builder.materialize(target, tmp_path / "out", **opts)
+    old_path = Path(before["source_roots"][0]["path"])
+    (old_path / "stale.txt").touch()
+    after = builder.materialize(target, tmp_path / "out", **opts)
+    assert after["source_roots"][0]["file_count"] == 1
+    assert Path(after["source_roots"][0]["path"]) != old_path
+    assert (old_path / "stale.txt").exists()

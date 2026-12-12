@@ -1,27 +1,107 @@
 #!/usr/bin/env python3
-"""Deterministically split Scan Plan source shard lists at 50 files."""
+"""Normalize source shards inside the current report directory."""
 from __future__ import annotations
 
 import json
 import os
 import sys
 from pathlib import Path
-from typing import Any
+from tempfile import NamedTemporaryFile
 
 if __package__:
     from .cli_contract import CompactArgumentParser
+    from .runtime_paths import require_outside_skill_root
+    from .validate_shards import MAX_SHARD_FILES
 else:
+    sys.dont_write_bytecode = True
     from cli_contract import CompactArgumentParser
+    from runtime_paths import require_outside_skill_root
+    from validate_shards import MAX_SHARD_FILES
+
+SKILL_ROOT = Path(__file__).resolve().parents[1]
 
 
-MAX_FILES = 50
+def _local(root: Path, path: Path) -> Path:
+    """Reject external paths, traversal and links, including dangling output links."""
+    parts = (root / path).relative_to(root).parts
+    if not parts or ".." in parts:
+        raise ValueError("invalid_report_path")
+    current = root
+    for part in parts:
+        current /= part
+        if current.is_symlink():
+            raise ValueError("linked_report_path")
+    if current.exists() and not current.is_file():
+        raise ValueError("not_regular_file")
+    return require_outside_skill_root(current, SKILL_ROOT)
 
 
-def atomic_write(path: Path, text: str) -> None:
+def _write(root: Path, path: Path, data: bytes) -> None:
+    path = _local(root, path)
+    if path.is_file() and path.read_bytes() == data:
+        return
     path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_name(path.name + ".tmp")
-    temporary.write_text(text, encoding="utf-8")
-    os.replace(temporary, path)
+    stream = NamedTemporaryFile(dir=path.parent, delete=False)
+    temporary = Path(stream.name)
+    try:
+        with stream:
+            stream.write(data)
+        os.replace(temporary, path)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def _normalize(root: Path, plan: dict, output: Path) -> int:
+    if not isinstance(plan, dict) or not isinstance(plan.get("source_shards", []), list):
+        raise ValueError("invalid_plan")
+    shards = plan.get("source_shards", [])
+    normalized = []
+    pending = {}
+    inputs = set()
+    for index, shard in enumerate(shards):
+        if not isinstance(shard, dict):
+            raise ValueError("invalid_shard")
+        reference = shard.get("file_list")
+        raw = None
+        if isinstance(reference, str) and reference:
+            path = _local(root, Path(reference))
+            inputs.add(path)
+            raw = path.read_bytes()
+            files = [line.strip() for line in raw.decode("utf-8").splitlines() if line.strip()]
+        elif reference is None and isinstance(shard.get("files"), list):
+            files = [str(item) for item in shard["files"]]
+            if any(not item.strip() or item.splitlines() != [item] for item in files):
+                raise ValueError("invalid_inline_file")
+            path = _local(root, Path("recon/shards") / f"source-{index:03d}.txt")
+        else:
+            raise ValueError("missing_file_list")
+        split = len(files) > MAX_SHARD_FILES
+        for part, start in enumerate(range(0, max(1, len(files)), MAX_SHARD_FILES)):
+            chunk = files[start:start + MAX_SHARD_FILES]
+            target = path
+            if split:
+                target = _local(root, path.with_name(f"{path.stem}.part-{part:03d}{path.suffix or '.txt'}"))
+            data = "".join(item + "\n" for item in chunk).encode("utf-8")
+            if data != raw:
+                if target in pending or target == output:
+                    raise ValueError("duplicate_output_path")
+                pending[target] = data
+            item = {k: v for k, v in shard.items() if k not in {"files", "origin_counts"}}
+            shard_id = shard.get("id", index)
+            item.update(id=f"{shard_id}-{part:03d}" if split else shard_id,
+                        file_list=str(target.relative_to(root)), file_count=len(chunk), samples=chunk[:3])
+            origins = shard.get("origin_counts")
+            if isinstance(origins, dict) and len(origins) == 1:
+                item["origin_counts"] = {next(iter(origins)): len(chunk)}
+            normalized.append(item)
+    if output in inputs:
+        raise ValueError("plan_overwrites_list")
+    plan["source_shards"] = normalized
+    payload = (json.dumps(plan, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+    for target, data in pending.items():
+        _write(root, target, data)
+    _write(root, output, payload)
+    return len(normalized) - len(shards)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -32,48 +112,19 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--report-root", type=Path)
     args = parser.parse_args(argv)
-    report_root = (args.report_root or args.input.resolve().parent.parent).resolve()
     try:
-        plan = json.loads(args.input.read_text(encoding="utf-8"))
-        shards = plan.get("source_shards", [])
-        if not isinstance(shards, list):
-            raise ValueError("source_shards must be an array")
-        normalized: list[dict[str, Any]] = []
-        split_count = 0
-        for index, shard in enumerate(shards):
-            if not isinstance(shard, dict):
-                raise ValueError("shard must be an object")
-            file_list = shard.get("file_list")
-            if file_list:
-                list_path = Path(file_list)
-                list_path = list_path if list_path.is_absolute() else report_root / list_path
-                files = [line.strip() for line in list_path.read_text(encoding="utf-8").splitlines() if line.strip()]
-            elif isinstance(shard.get("files"), list):
-                files = [str(item) for item in shard["files"]]
-                list_path = report_root / "recon" / "shards" / f"source-{index:03d}.txt"
-            else:
-                raise ValueError("shard has no file_list or files")
-            chunks = [files[start:start + MAX_FILES] for start in range(0, len(files), MAX_FILES)] or [[]]
-            split_count += max(0, len(chunks) - 1)
-            for part, chunk in enumerate(chunks):
-                target = list_path if len(chunks) == 1 else list_path.with_name(f"{list_path.stem}.part-{part:03d}{list_path.suffix or '.txt'}")
-                atomic_write(target, "".join(f"{item}\n" for item in chunk))
-                item = {key: value for key, value in shard.items() if key not in {"files", "file_count", "file_list", "samples", "origin_counts"}}
-                item["id"] = shard.get("id", index) if len(chunks) == 1 else f"{shard.get('id', index)}-{part:03d}"
-                item["file_list"] = str(target.relative_to(report_root))
-                item["file_count"] = len(chunk)
-                item["samples"] = chunk[:3]
-                origin_counts = shard.get("origin_counts")
-                if isinstance(origin_counts, dict) and len(origin_counts) == 1:
-                    item["origin_counts"] = {next(iter(origin_counts)): len(chunk)}
-                normalized.append(item)
-        plan["source_shards"] = normalized
-    except (OSError, ValueError, json.JSONDecodeError) as exc:
+        directory = args.report_root or args.input.absolute().parent.parent
+        if directory.is_symlink() or not directory.is_dir():
+            raise ValueError("invalid_report_directory")
+        root = require_outside_skill_root(directory, SKILL_ROOT)
+        source = _local(root, args.input.absolute())
+        output = _local(root, args.output.absolute())
+        plan = json.loads(source.read_text(encoding="utf-8"))
+        split_count = _normalize(root, plan, output)
+    except (OSError, ValueError, RuntimeError) as exc:
         print(f"shard-normalize status=failed reason={type(exc).__name__}", file=sys.stderr)
         return 4
-
-    atomic_write(args.output, json.dumps(plan, ensure_ascii=False, indent=2) + "\n")
-    print(f"shard-normalize status=pass shards={len(normalized)} splits={split_count} output={args.output}")
+    print(f"shard-normalize status=pass shards={len(plan['source_shards'])} splits={split_count}")
     return 0
 
 

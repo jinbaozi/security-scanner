@@ -1,6 +1,10 @@
 import json
+import subprocess
 from pathlib import Path
 
+import pytest
+
+from scripts import elf_hardening_probe as probe
 from scripts.elf_hardening_probe import CommandResult, ElfHardeningProbe, main
 
 
@@ -340,7 +344,7 @@ def test_cli_batches_and_checkpoints_results(tmp_path, capsys):
     assert len(capsys.readouterr().out.splitlines()) == 1
 
 
-def test_cli_resume_skips_files_already_in_checkpoint(tmp_path, capsys):
+def test_cli_resume_never_reuses_legacy_checkpoint(tmp_path, capsys):
     first = _elf_file(tmp_path, "first")
     second = _elf_file(tmp_path, "second")
     output_json = tmp_path / "elf-probe.json"
@@ -384,8 +388,9 @@ def test_cli_resume_skips_files_already_in_checkpoint(tmp_path, capsys):
     payload = json.loads(output_json.read_text(encoding="utf-8"))
     assert exit_code == 0
     assert [entry["file"] for entry in payload["results"]] == [str(first), str(second)]
-    assert payload["checkpoint"]["resumed_count"] == 1
-    assert not any(str(first) in " ".join(command) for command in calls)
+    assert payload["checkpoint"]["resumed_count"] == 0
+    assert payload["checkpoint"]["resume_reason"] == "legacy_checkpoint"
+    assert any(str(first) in " ".join(command) for command in calls)
     assert len(capsys.readouterr().out.splitlines()) == 1
 
 
@@ -423,3 +428,127 @@ def test_cli_writes_json_and_prints_single_summary_line(tmp_path, capsys):
     assert "elf_probe status=ready" in stdout_lines[0]
     assert "checksec=available" in stdout_lines[0]
     assert not stdout_lines[0].lstrip().startswith("{")
+
+
+def _ready(command):
+    if command[1] == "--help":
+        return _help_ok(command)
+    return CommandResult(command, 0, '{"nx":"NX enabled"}')
+
+
+def test_resume_partial_and_complete_batches(tmp_path):
+    first, second = _elf_file(tmp_path, "one"), _elf_file(tmp_path, "two")
+    out = tmp_path / "probe.json"
+    args = [
+        "--file", str(first), "--file", str(second), "--output-json", str(out),
+        "--batch-size", "1", "--checkpoint", "--resume",
+    ]
+
+    def interrupted(command):
+        if str(second) in command[1]:
+            raise RuntimeError("simulated interruption")
+        return _ready(command)
+
+    with pytest.raises(RuntimeError, match="simulated interruption"):
+        main(args, runner=interrupted)
+
+    calls = []
+
+    def record(command):
+        calls.append(command)
+        return _ready(command)
+
+    assert json.loads(out.read_text())["checkpoint"]["remaining"] == 1
+    assert main(args, runner=record) == 0
+    data = json.loads(out.read_text())
+    assert data["checkpoint"]["resumed_count"] == 1
+    assert data["checkpoint"]["resume_reason"] == "verified"
+    assert data["results"][1]["tool_invocation_refs"] == ["tool_invocations[3]"]
+    assert not any(str(first) in cmd[1] for cmd in calls)
+    calls.clear()
+    assert main(args, runner=record) == 0
+    assert json.loads(out.read_text())["checkpoint"]["resumed_count"] == 2
+    assert not calls
+
+
+@pytest.mark.parametrize("change", [
+    "input", "availability", "executable", "config", "profile", "rule", "version", "batch",
+])
+def test_checkpoint_invalidated_on_context_change(tmp_path, monkeypatch, change):
+    first = _elf_file(tmp_path)
+    out = tmp_path / "probe.json"
+    config = tmp_path / "settings"
+    config.write_text("configuration 1")
+    tool = tmp_path / "fake-tool"
+    tool.write_text("v1")
+    monkeypatch.setattr(probe.shutil, "which", lambda name: str(tool) if tool.exists() else None)
+    args = [
+        "--file", str(first), "--output-json", str(out), "--checkpoint", "--resume",
+        "--config", str(config),
+    ]
+    assert main(args, runner=_ready) == 0
+    key = json.loads(out.read_text())["checkpoint"]["fingerprint"]
+    assert key
+    if change == "input":
+        first.write_bytes(b"\x7fELF second binary")
+    elif change == "availability":
+        tool.unlink()
+    elif change == "executable":
+        tool.write_text("v2")
+    elif change == "config":
+        config.write_text("configuration 2")
+    elif change == "profile":
+        args.extend(["--profile", "redline-p0"])
+    elif change == "rule":
+        digest = probe._sha256
+        monkeypatch.setattr(probe, "_sha256", lambda path: "changed" if path.name == "redline-spec.md" else digest(path))
+    elif change == "version":
+        monkeypatch.setattr(probe, "CHECKPOINT_VERSION", "next")
+    elif change == "batch":
+        args.extend(["--batch-size", "1"])
+    assert main(args, runner=_ready) == 0
+    checkpoint = json.loads(out.read_text())["checkpoint"]
+    assert checkpoint["resumed_count"] == 0
+    assert checkpoint["fingerprint"] != key
+
+
+@pytest.mark.parametrize("change", ["malformed", "modified", "no_evidence", "foreign_file", "broken_ref"])
+def test_checkpoint_damage_is_quarantined(tmp_path, change):
+    first = _elf_file(tmp_path)
+    out = tmp_path / "probe.json"
+    args = ["--file", str(first), "--output-json", str(out), "--checkpoint", "--resume"]
+    assert main(args, runner=_ready) == 0
+    saved = json.loads(out.read_text())
+    entry = saved["results"][0]
+    if change == "modified":
+        entry["checks"]["nx"] = "modified"
+    if change == "foreign_file":
+        entry["file"] = "different input"
+    if change == "no_evidence":
+        entry["checks"] = {}
+    if change == "broken_ref":
+        entry["tool_invocation_refs"] = ["tool_invocations[1000]"]
+    if change in {"no_evidence", "foreign_file", "broken_ref"}:
+        saved["checkpoint"]["evidence_digest"] = probe._evidence_digest(saved)
+    out.write_text("{" if change == "malformed" else json.dumps(saved))
+    assert main(args, runner=_ready) == 0
+    data = json.loads(out.read_text())
+    assert data["checkpoint"]["resumed_count"] == 0
+    assert data["checkpoint"]["resume_reason"] == "invalid_checkpoint"
+    assert data["results"][0]["file"] == str(first)
+    assert len(list((tmp_path / "recovery/quarantine").iterdir())) == 1
+
+
+def test_retry_only_for_temporary_failures(tmp_path, monkeypatch):
+    delays = []
+    monkeypatch.setattr(probe.time, "sleep", delays.append)
+
+    def retry(command):
+        if len(delays) < 2:
+            raise subprocess.TimeoutExpired(command, timeout=120)
+        return _ready(command)
+
+    result = ElfHardeningProbe(runner=retry).probe([_elf_file(tmp_path)])
+    assert result["status"] == "ready"
+    assert delays == [5, 15]
+    assert [attempt["delay_seconds"] for attempt in result["tool_invocations"][0]["retries"]] == delays

@@ -1,8 +1,8 @@
 """Materialize RPM/SRPM inputs before scanner reconnaissance.
 
-The scanner itself is prompt-driven, but package handling needs deterministic
-filesystem preparation. This helper expands binary RPMs and runs SRPM %prep in
-an isolated rpmbuild topdir so later phases scan final patched source trees.
+SRPM %prep runs only with permission in a sandbox provided by the host.
+A separate rpmbuild directory is not a sandbox. Dependency installation
+belongs to the host and never runs as part of the unprivileged build.
 """
 from __future__ import annotations
 
@@ -10,24 +10,31 @@ import json
 import os
 import shutil
 import subprocess
+import sys
+import tempfile
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Iterator
+
+if __name__ == "__main__":
+    sys.dont_write_bytecode = True
 
 if __package__:
     from .cli_contract import CompactArgumentParser
+    from .runtime_paths import SkillRootWriteForbidden, require_outside_skill_root
 else:
     from cli_contract import CompactArgumentParser
+    from runtime_paths import SkillRootWriteForbidden, require_outside_skill_root
 
 
 Runner = Callable[..., "CommandResult"]
+SKILL_ROOT = Path(__file__).resolve().parents[1]
 
 DEFAULT_TIMEOUTS = {
     "rpm2cpio": 120,
     "cpio": 300,
     "rpmbuild": 1800,
-    "dnf": 600,
 }
 
 
@@ -83,11 +90,35 @@ def default_runner(command: list[str], cwd: Path | None = None, **kwargs: Any) -
     )
 
 
+def _packages(target: Path, exclude: Path | None = None) -> Iterator[Path]:
+    for base, directories, names in os.walk(target):
+        parent = Path(base)
+        if exclude and parent == exclude.parent:
+            directories[:] = [name for name in directories if parent / name != exclude]
+        for name in names:
+            if name.lower().endswith((".rpm", ".srpm")):
+                path = parent / name
+                if not path.is_symlink() and path.is_file():
+                    yield path
+
+
+def _fresh_directory(root: Path, name: str) -> Path:
+    """Never merge artifacts from distinct packages or stale attempts."""
+    if not name or name in {".", ".."} or root.is_symlink():
+        raise OSError("invalid materialization directory")
+    path = root / name
+    try:
+        path.mkdir(parents=True)
+        return path
+    except FileExistsError:
+        return Path(tempfile.mkdtemp(dir=root, prefix="retry-"))
+
+
 def detect_input_kind(path: Path | str) -> str:
     target = Path(path)
     name = target.name.lower()
     if target.is_dir():
-        return "package_directory" if any(target.rglob("*.rpm")) else "source_tree"
+        return "package_directory" if any(_packages(target)) else "source_tree"
     if name.endswith(".src.rpm") or name.endswith(".srpm"):
         return "srpm"
     if name.endswith(".rpm"):
@@ -135,7 +166,11 @@ class PackageMaterializer:
         self._command_log: list[dict[str, Any]] = []
 
     def _run(self, command: list[str], **kwargs: Any) -> CommandResult:
-        result = self.runner(command, **kwargs)
+        try:
+            result = self.runner(command, **kwargs)
+        except OSError as exc:
+            code = 127 if isinstance(exc, FileNotFoundError) else 126
+            result = CommandResult(command, code, stderr=f"{command[0]}: {type(exc).__name__}")
         self._command_log.append(
             {
                 "command": Path(command[0]).name,
@@ -153,13 +188,24 @@ class PackageMaterializer:
         output_dir: Path | str,
         *,
         allow_builddep: bool = False,
+        allow_prep: bool = False,
+        isolated_prep: bool = False,
     ) -> dict[str, Any]:
         target = Path(target_path).resolve()
-        materialized_root = Path(output_dir).resolve()
-        materialized_root.mkdir(parents=True, exist_ok=True)
-        input_kind = detect_input_kind(target)
+        materialized_root = require_outside_skill_root(Path(output_dir), SKILL_ROOT)
         self._command_log = []
-
+        if not (target.is_dir() or target.is_file()) or materialized_root == target:
+            result = self._empty_result(target, materialized_root, "unknown")
+            result["status"] = "blocked"
+            result["errors"].append("输入不存在或与输出目录相同。")
+            return result
+        if target.is_dir():
+            packages = sorted(_packages(target, materialized_root))
+            input_kind = "package_directory" if packages else "source_tree"
+        else:
+            packages = [target]
+            input_kind = detect_input_kind(target)
+        materialized_root.mkdir(parents=True, exist_ok=True)
         result = self._empty_result(target, materialized_root, input_kind)
 
         if input_kind == "source_tree":
@@ -167,26 +213,19 @@ class PackageMaterializer:
             result["audit_log"].append("普通目录按 raw_directory 扫描，未验证 RPM patch 语义。")
             return result
 
-        if input_kind == "srpm":
-            self._materialize_srpm(target, materialized_root, result, allow_builddep=allow_builddep)
-            return result
-
-        if input_kind == "binary_rpm":
-            self._materialize_binary_rpm(target, materialized_root, result)
-            return result
-
-        if input_kind == "package_directory":
-            packages = sorted(target.rglob("*.rpm"))
-            if not packages:
-                result["status"] = "blocked"
-                result["errors"].append(f"目录中未找到 RPM/SRPM: {target}")
-                return result
+        if input_kind in {"srpm", "binary_rpm", "package_directory"}:
             for package in packages:
-                kind = detect_input_kind(package)
-                if kind == "srpm":
-                    self._materialize_srpm(package, materialized_root, result, allow_builddep=allow_builddep)
-                elif kind == "binary_rpm":
+                if detect_input_kind(package) == "binary_rpm":
                     self._materialize_binary_rpm(package, materialized_root, result)
+                    continue
+                # Isolation is a host guarantee, independent of user consent.
+                if allow_prep is not True:
+                    result["errors"].append("SRPM %prep 未获授权，未执行源码准备。")
+                elif isolated_prep is not True or self.effective_uid() == 0:
+                    result["errors"].append("SRPM %prep 需要宿主提供只读输入、断网和非特权隔离环境。")
+                else:
+                    result["audit_log"].append("SRPM %prep 已获授权，宿主已声明隔离条件。")
+                    self._materialize_srpm(package, materialized_root, result, allow_builddep=allow_builddep)
             if result["errors"]:
                 result["status"] = "blocked"
             return result
@@ -221,15 +260,14 @@ class PackageMaterializer:
         allow_builddep: bool,
     ) -> None:
         package_name = _rpm_stem(srpm_path)
-        extract_dir = materialized_root / "srpm-extract" / package_name
-        extract_dir.mkdir(parents=True, exist_ok=True)
+        extract_dir = _fresh_directory(materialized_root / "srpm-extract", package_name)
         extract = self._extract_rpm_payload(srpm_path, extract_dir)
         if not extract.ok:
             result["status"] = "blocked"
             result["errors"].append(f"SRPM 解包失败: {srpm_path}: {_text(extract.stderr)}")
             return
 
-        specs = sorted(extract_dir.glob("*.spec"))
+        specs = sorted(path for path in extract_dir.glob("*.spec") if not path.is_symlink() and path.is_file())
         if not specs:
             result["status"] = "blocked"
             result["errors"].append(f"SRPM 中未找到 spec 文件: {srpm_path}")
@@ -244,8 +282,7 @@ class PackageMaterializer:
         materialized_root: Path,
         result: dict[str, Any],
     ) -> None:
-        binary_root = materialized_root / "binary-root" / _rpm_stem(rpm_path)
-        binary_root.mkdir(parents=True, exist_ok=True)
+        binary_root = _fresh_directory(materialized_root / "binary-root", _rpm_stem(rpm_path))
         extract = self._extract_rpm_payload(rpm_path, binary_root)
         if not extract.ok:
             result["status"] = "blocked"
@@ -264,7 +301,7 @@ class PackageMaterializer:
             return rpm2cpio
         stdout = rpm2cpio.stdout if isinstance(rpm2cpio.stdout, bytes) else _text(rpm2cpio.stdout).encode()
         return self._run(
-            ["cpio", "-idm", "--quiet"],
+            ["cpio", "-idm", "--quiet", "--no-absolute-filenames"],
             cwd=destination,
             input_bytes=stdout,
             timeout=self.timeouts["cpio"],
@@ -279,7 +316,7 @@ class PackageMaterializer:
         allow_builddep: bool,
     ) -> None:
         package_name = spec.stem
-        topdir = materialized_root / "rpmbuild" / package_name
+        topdir = _fresh_directory(materialized_root / "rpmbuild", package_name)
         sourcedir = topdir / "SOURCES"
         specdir = topdir / "SPECS"
         builddir = topdir / "BUILD"
@@ -288,18 +325,17 @@ class PackageMaterializer:
 
         copied_spec = specdir / spec.name
         for item in sorted(extract_dir.iterdir()):
-            if not item.is_file():
+            if item.is_symlink() or not item.is_file() or (item.suffix == ".spec" and item != spec):
                 continue
-            destination = copied_spec if item.suffix == ".spec" else sourcedir / item.name
+            destination = copied_spec if item == spec else sourcedir / item.name
             shutil.copy2(item, destination)
 
         result["srpm_spec_files"].append(str(copied_spec))
-        for patch in self._parse_declared_patches(copied_spec):
-            if patch not in result["applied_patches"]:
-                result["applied_patches"].append(patch)
-
         prep = self._run_rpmbuild_bp(copied_spec, topdir, sourcedir, specdir, builddir)
         if prep.ok:
+            for patch in self._parse_declared_patches(copied_spec):
+                if patch not in result["applied_patches"]:
+                    result["applied_patches"].append(patch)
             self._record_build_roots(builddir, result)
             result["audit_log"].append(f"SRPM %prep 完成: {copied_spec}")
             return
@@ -313,37 +349,16 @@ class PackageMaterializer:
             result["status"] = "blocked"
             result["builddep_status"] = "authorization_required"
             result["errors"].append(
-                f"rpmbuild -bp 失败且疑似缺少构建依赖；需要用户明确授权后才能执行 dnf builddep: {copied_spec}"
+                "构建可能缺少依赖。宿主执行 dnf builddep 前需要另行授权。"
             )
             return
 
-        if self.effective_uid() != 0:
-            result["status"] = "blocked"
-            result["builddep_status"] = "root_authorization_required"
-            result["errors"].append("dnf builddep 会修改系统包环境；当前用户非 root，需要 root/sudo 授权后重试。")
-            return
-
-        result["builddep_attempted"] = True
-        builddep = self._run(
-            ["dnf", "builddep", "-y", str(copied_spec)],
-            timeout=self.timeouts["dnf"],
-        )
-        if not builddep.ok:
-            result["status"] = "blocked"
-            result["builddep_status"] = "failed"
-            result["errors"].append(f"dnf builddep 失败: {_text(builddep.stderr)}")
-            return
-
-        retry = self._run_rpmbuild_bp(copied_spec, topdir, sourcedir, specdir, builddir)
-        if retry.ok:
-            result["builddep_status"] = "succeeded"
-            self._record_build_roots(builddir, result)
-            result["audit_log"].append(f"builddep 后 SRPM %prep 完成: {copied_spec}")
-            return
-
         result["status"] = "blocked"
-        result["builddep_status"] = "prep_failed_after_builddep"
-        result["errors"].append(f"builddep 后 rpmbuild -bp 仍失败: {_text(retry.stderr)}")
+        result["builddep_status"] = "root_authorization_required"
+        result["errors"].append(
+            "已请求安装构建依赖。非特权构建环境不会运行 dnf builddep。"
+            "请由宿主在独立环境准备依赖，再启动隔离构建。"
+        )
 
     def _run_rpmbuild_bp(
         self,
@@ -413,7 +428,7 @@ class PackageMaterializer:
 def main(argv: list[str] | None = None) -> int:
     parser = CompactArgumentParser(
         description="Materialize SRPM/RPM inputs for security scanning.",
-        status_name="materialize",
+        status_name="materialize", allow_abbrev=False,
     )
     parser.add_argument("target_path", type=Path, nargs="?")
     parser.add_argument("output_dir", type=Path, nargs="?")
@@ -424,10 +439,15 @@ def main(argv: list[str] | None = None) -> int:
         type=Path,
         help="Use REPORT_DIR/materialized and default the result JSON under REPORT_DIR.",
     )
+    parser.add_argument("--allow-prep", action="store_true", help="User authorized SRPM %%prep.")
+    parser.add_argument(
+        "--isolated-prep", action="store_true",
+        help="Host attests read-only input, no network and unprivileged sandbox. Does not create a sandbox.",
+    )
     parser.add_argument(
         "--allow-builddep",
         action="store_true",
-        help="Allow dnf builddep after explicit user authorization and root execution.",
+        help="Record a request for separate host dependency provisioning. Never runs dnf.",
     )
     parser.add_argument(
         "--output-json",
@@ -456,17 +476,31 @@ def main(argv: list[str] | None = None) -> int:
     if output_json is None and args.report_dir:
         output_json = args.report_dir / f"materialization-{_rpm_stem(target_path)}.json"
 
-    result = PackageMaterializer().materialize(
-        target_path,
-        output_dir,
-        allow_builddep=args.allow_builddep,
-    )
-    if output_json:
-        output_json.parent.mkdir(parents=True, exist_ok=True)
-        output_json.write_text(
-            json.dumps(result, ensure_ascii=False, indent=2) + "\n",
-            encoding="utf-8",
+    try:
+        if output_json:
+            output_json = require_outside_skill_root(output_json, SKILL_ROOT)
+            if output_json == target_path.resolve():
+                parser.error("--output-json cannot replace the input")
+        result = PackageMaterializer().materialize(
+            target_path,
+            output_dir,
+            allow_builddep=args.allow_builddep,
+            allow_prep=args.allow_prep,
+            isolated_prep=args.isolated_prep,
         )
+        if output_json:
+            output_json.parent.mkdir(parents=True, exist_ok=True)
+            with tempfile.TemporaryDirectory(dir=output_json.parent) as stage:
+                temporary = Path(stage) / output_json.name
+                temporary.write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+                temporary.replace(output_json)
+    except SkillRootWriteForbidden:
+        print("materialize status=blocked reason=skill_root_write_forbidden", file=sys.stderr)
+        return 5
+    except OSError:
+        print("materialize status=blocked reason=filesystem_error", file=sys.stderr)
+        return 5
+    if output_json:
         print(_summary_line(result))
     else:
         print(json.dumps(result, ensure_ascii=False, indent=2))

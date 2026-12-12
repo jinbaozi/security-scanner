@@ -6,22 +6,34 @@ confirmed tool-unavailable fallback.
 """
 from __future__ import annotations
 
+import errno
+import hashlib
 import json
 import os
+import shutil
 import subprocess
 import sys
+import tempfile
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
 
+if __name__ == "__main__":
+    sys.dont_write_bytecode = True
+
 if __package__:
     from .cli_contract import CompactArgumentParser
+    from .runtime_paths import SkillRootWriteForbidden, require_outside_skill_root
 else:
     from cli_contract import CompactArgumentParser
+    from runtime_paths import SkillRootWriteForbidden, require_outside_skill_root
 
 
 Runner = Callable[..., "CommandResult"]
 UNKNOWN = "unknown/unverified"
+SKILL_ROOT = Path(__file__).resolve().parents[1]
+CHECKPOINT_VERSION = "2.0"
 
 
 @dataclass
@@ -43,6 +55,7 @@ def default_runner(command: list[str], cwd: Path | None = None, **kwargs: Any) -
         capture_output=True,
         text=True,
         check=False,
+        timeout=120,
     )
     return CommandResult(command, completed.returncode, completed.stdout, completed.stderr)
 
@@ -247,18 +260,30 @@ class ElfHardeningProbe:
         return "ready"
 
     def _run(self, command: list[str]) -> tuple[CommandResult, int]:
-        try:
-            result = self.runner(command)
-        except FileNotFoundError as exc:
-            result = CommandResult(command, 127, "", str(exc))
-        except OSError as exc:
-            result = CommandResult(command, 126, "", str(exc))
+        retries = []
+        for delay in (5, 15, None):
+            try:
+                result = self.runner(command)
+                break
+            except FileNotFoundError as exc:
+                result = CommandResult(command, 127, "", str(exc))
+                break
+            except (OSError, subprocess.TimeoutExpired) as exc:
+                transient = isinstance(exc, (TimeoutError, subprocess.TimeoutExpired)) or exc.errno in {
+                    errno.EAGAIN, errno.EINTR, errno.ETIMEDOUT,
+                }
+                if not transient or delay is None:
+                    result = CommandResult(command, 124 if transient else 126, "", type(exc).__name__)
+                    break
+                retries.append({"reason": type(exc).__name__, "delay_seconds": delay})
+                time.sleep(delay)
 
         index = len(self.tool_invocations)
         self.tool_invocations.append(
             {
                 "command": list(command),
                 "exit_code": result.returncode,
+                "retries": retries,
                 "stderr_summary": _summary(result.stderr),
                 "parser": None,
                 "classification": None,
@@ -573,16 +598,103 @@ def _shift_tool_refs(value: Any, offset: int) -> Any:
     return value
 
 
+def _sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    if not path.is_file():
+        raise OSError("not a regular file")
+    with path.open("rb") as stream:
+        for block in iter(lambda: stream.read(1 << 20), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def _checkpoint_key(files: list[str], profile: str, batch: int, config: Path | None) -> str | None:
+    """Hash executable bytes rather than launching extra --version processes."""
+    rules = [
+        Path(__file__), SKILL_ROOT / "references/red-line-rules.md",
+        SKILL_ROOT / "references/redline-mapping.md", SKILL_ROOT / "references/redline-spec.md",
+        *sorted((SKILL_ROOT / "scanners/elf").rglob("*.md")), SKILL_ROOT / "scanners/elf/meta.yaml",
+    ]
+    tools = [shutil.which(tool) for tool in ("checksec", "readelf", "file")]
+    try:
+        inputs = {
+            "schema": CHECKPOINT_VERSION, "profile": profile, "batch": batch,
+            "python": sys.version, "config": _sha256(config) if config else None,
+            "rules": [_sha256(path) for path in rules],
+            "tools": [(tool, _sha256(Path(tool))) if tool else None for tool in tools],
+            "files": [(str(Path(name).resolve()), _sha256(Path(name))) for name in files],
+        }
+    except OSError:
+        # Keep any partial evidence for reporting, but do not reuse it.
+        return None
+    return hashlib.sha256(json.dumps(inputs, sort_keys=True).encode()).hexdigest()
+
+
+def _evidence_digest(result: dict[str, Any]) -> str:
+    summary = {name: value for name, value in result.items() if name != "checkpoint"}
+    return hashlib.sha256(json.dumps(summary, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
+def _resume_checkpoint(path: Path, files: list[str], key: str | None) -> tuple[dict[str, Any], str]:
+    """Accept only an intact, ordered prefix of completed batches with evidence."""
+    try:
+        saved = json.loads(path.read_text(encoding="utf-8"))
+        meta = saved.get("checkpoint", {})
+        if meta.get("schema_version") != CHECKPOINT_VERSION:
+            return {}, "legacy_checkpoint"
+        if not key or meta.get("fingerprint") != key:
+            return {}, "fingerprint_changed"
+        entries = saved["results"]
+        if not entries or saved.get("status") != "ready":
+            return {}, "incomplete_evidence"
+        calls = saved["tool_invocations"]
+        if not isinstance(calls, list) or not isinstance(entries, list):
+            raise ValueError("invalid checkpoint structure")
+        successful = {
+            f"tool_invocations[{index}]"
+            for index, call in enumerate(calls)
+            if call.get("exit_code") == 0 and call.get("classification") == "ok"
+        }
+        if (
+            meta["evidence_digest"] != _evidence_digest(saved)
+            or meta["input_total"] != len(files)
+            or meta["remaining"] != len(files) - len(entries)
+            or [entry["file"] for entry in entries] != files[:len(entries)]
+            or not all(
+                entry["status"] == "ready" and isinstance(entry["checks"], dict)
+                and entry["checks"] and successful.intersection(entry["tool_invocation_refs"])
+                for entry in entries
+            )
+            or type(meta["batches_completed"]) is not int
+            or meta["batches_completed"] < 1
+        ):
+            raise ValueError("invalid evidence")
+    except (OSError, ValueError, AttributeError, TypeError, KeyError):
+        quarantine = require_outside_skill_root(path.parent / "recovery/quarantine", SKILL_ROOT)
+        quarantine.mkdir(parents=True, exist_ok=True)
+        path.replace(quarantine / f"{path.name}.{time.time_ns()}")
+        return {}, "invalid_checkpoint"
+    return saved, "verified"
+
+
 def _write_probe_checkpoint(path: Path, result: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_suffix(path.suffix + ".tmp")
-    temporary.write_text(
-        json.dumps(result, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
-    )
-    temporary.replace(path)
+    result["checkpoint"]["evidence_digest"] = _evidence_digest(result)
+    with tempfile.TemporaryDirectory(dir=path.parent) as stage:
+        temporary = Path(stage) / path.name
+        temporary.write_text(json.dumps(result, ensure_ascii=False) + "\n", encoding="utf-8")
+        temporary.replace(path)
 
 
 def main(argv: list[str] | None = None, *, runner: Runner = default_runner) -> int:
+    try:
+        return _run_cli(argv, runner)
+    except OSError:
+        print("elf_probe status=blocked reason=filesystem_error", file=sys.stderr)
+        return 5
+
+
+def _run_cli(argv: list[str] | None, runner: Runner) -> int:
     parser = CompactArgumentParser(
         description="Probe ELF hardening evidence with checksec/readelf.",
         status_name="elf_probe",
@@ -592,23 +704,38 @@ def main(argv: list[str] | None = None, *, runner: Runner = default_runner) -> i
     parser.add_argument("--output-json", type=Path, required=True, help="Path for the full probe JSON artifact.")
     parser.add_argument("--batch-size", type=int, default=20)
     parser.add_argument("--checkpoint", action="store_true", help="Atomically save after every batch.")
-    parser.add_argument("--resume", action="store_true", help="Skip files already present in output JSON.")
+    parser.add_argument("--resume", action="store_true", help="Reuse verified batches matching this run.")
+    parser.add_argument("--profile", default="redline-full", choices=("redline-full", "redline-binary", "redline-p0"))
+    parser.add_argument("--config", type=Path, help="Include the host configuration file in the checkpoint key.")
     args = parser.parse_args(argv)
 
-    files = list(dict.fromkeys(args.files))
+    files = args.files
     if args.list_file:
         if not args.list_file.is_file():
             print("elf_probe status=blocked reason=list_file_not_found", file=sys.stderr)
             return 5
         try:
-            files.extend(path for path in _read_list_file(args.list_file) if path not in files)
-        except OSError:
+            files.extend(_read_list_file(args.list_file))
+        except (OSError, UnicodeError):
             print("elf_probe status=blocked reason=list_file_unreadable", file=sys.stderr)
             return 5
+    files = list(dict.fromkeys(str(Path(name)) for name in files))
     if not files:
         parser.error("at least one --file or --list-file entry is required")
     if args.batch_size < 1:
         parser.error("--batch-size must be at least 1")
+
+    if args.config and not args.config.is_file():
+        print("elf_probe status=blocked reason=config_not_found", file=sys.stderr)
+        return 5
+    try:
+        args.output_json = require_outside_skill_root(args.output_json, SKILL_ROOT)
+    except SkillRootWriteForbidden:
+        print("elf_probe status=blocked reason=skill_root_write_forbidden", file=sys.stderr)
+        return 5
+    inputs = [Path(name) for name in files] + [args.config, args.list_file]
+    if any(path and path.resolve() == args.output_json for path in inputs):
+        parser.error("--output-json must not replace an input")
 
     result: dict[str, Any] = {
         "status": "ready",
@@ -620,26 +747,26 @@ def main(argv: list[str] | None = None, *, runner: Runner = default_runner) -> i
         "tool_invocations": [],
         "results": [],
     }
-    previous_batches = 0
+    key = None
+    resume_reason = "new"
+    if args.resume or args.checkpoint:
+        key = _checkpoint_key(files, args.profile, args.batch_size, args.config)
     if args.resume and args.output_json.is_file():
         try:
-            loaded = json.loads(args.output_json.read_text(encoding="utf-8"))
-            if isinstance(loaded, dict):
-                result.update(loaded)
-                previous_batches = int(result.get("checkpoint", {}).get("batches_completed", 0))
-        except (OSError, json.JSONDecodeError, ValueError, TypeError):
-            print("elf_probe status=blocked reason=invalid_resume_checkpoint")
+            saved, resume_reason = _resume_checkpoint(args.output_json, files, key)
+        except (OSError, SkillRootWriteForbidden):
+            print("elf_probe status=blocked reason=checkpoint_unavailable", file=sys.stderr)
             return 5
-
-    completed = {
-        str(entry.get("file"))
-        for entry in result.get("results", [])
-        if isinstance(entry, dict) and entry.get("file")
+        result.update(saved)
+    resumed_count = len(result["results"])
+    pending = files[resumed_count:]
+    batches_completed = result.get("checkpoint", {}).get("batches_completed", 0)
+    result["checkpoint"] = {
+        "schema_version": CHECKPOINT_VERSION, "fingerprint": key, "resume_reason": resume_reason,
+        "input_total": len(files), "resumed_count": resumed_count, "batch_size": args.batch_size,
+        "batches_completed": batches_completed, "remaining": len(pending),
     }
-    pending = [path for path in files if str(Path(path)) not in completed]
-    resumed_count = len(files) - len(pending)
-    batch_statuses = [result.get("status", "ready")] if completed else []
-    batches_completed = previous_batches
+    batch_statuses = [result["status"]]
 
     for start in range(0, len(pending), args.batch_size):
         batch = pending[start : start + args.batch_size]
@@ -663,26 +790,13 @@ def main(argv: list[str] | None = None, *, runner: Runner = default_runner) -> i
             if "blocked" in batch_statuses
             else ("degraded" if "degraded" in batch_statuses else "ready")
         )
-        batches_completed += 1
-        processed = min(start + len(batch), len(pending))
-        result["checkpoint"] = {
-            "input_total": len(files),
-            "resumed_count": resumed_count,
-            "batches_completed": batches_completed,
-            "batch_size": args.batch_size,
-            "remaining": len(pending) - processed,
-        }
-        _update_coverage(result, len(files))
-        if args.checkpoint:
+        checkpoint = result["checkpoint"]
+        checkpoint["batches_completed"] += 1
+        checkpoint["remaining"] -= len(batch)
+        if args.checkpoint and checkpoint["remaining"]:
+            _update_coverage(result, len(files))
             _write_probe_checkpoint(args.output_json, result)
 
-    result["checkpoint"] = {
-        "input_total": len(files),
-        "resumed_count": resumed_count,
-        "batches_completed": batches_completed,
-        "batch_size": args.batch_size,
-        "remaining": 0,
-    }
     _update_coverage(result, len(files))
     _write_probe_checkpoint(args.output_json, result)
     print(_status_line(result))
